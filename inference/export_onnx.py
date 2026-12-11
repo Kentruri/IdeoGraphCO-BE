@@ -8,6 +8,9 @@ Escribe en --out:
 - `model.onnx`: encoder + [CLS] + capa lineal; recibe ventanas y devuelve sus
   logits. El promedio de las ventanas y el softmax quedan en
   `OnnxIdeologyPredictor`, para poder correr las ventanas de a una.
+- `model.onnx.pesos-NN`: los pesos, repartidos en archivos de menos de
+  100 MB (Vercel no acepta archivos más grandes al subir un despliegue). El
+  grafo los referencia como datos externos y onnxruntime los lee de ahí.
 - `tokenizer.json`: el tokenizador del encoder.
 - `ideographco.json`: el del artefacto (clases, troceo, versión, procedencia)
   más la sección `onnx` (ids especiales, versiones y resultado de la paridad).
@@ -29,6 +32,7 @@ import json
 import shutil
 import sqlite3
 import sys
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -39,6 +43,12 @@ from inference.predictor_onnx import ONNX_MODEL, TOKENIZER, OnnxIdeologyPredicto
 from src.core.schema import IDEOLOGY_CLASSES
 
 OPSET = 18
+# Vercel rechaza al subir cualquier archivo de más de 100 MB (plan Hobby).
+SHARD_BYTES = 96_000_000
+MAX_TENSOR_BYTES = 99_000_000
+# Cada tensor empieza en un múltiplo de 64 KiB dentro de su archivo, por si
+# onnxruntime decide mapearlo en memoria.
+ALIGN = 64 * 1024
 
 # Textos de prueba si no hay base: corto, medio y uno que llena las 16 ventanas.
 _SAMPLE_TEXTS = [
@@ -73,26 +83,72 @@ class _WindowLogits(torch.nn.Module):
         return self.classifier(cls)
 
 
-def export(predictor: IdeologyPredictor, out: Path) -> None:
+def export(predictor: IdeologyPredictor, out: Path) -> list[str]:
+    """Escribe model.onnx y sus archivos de pesos en `out`; devuelve sus nombres."""
     module = _WindowLogits(predictor).eval()
     sample = [predictor._cls_id] + [predictor._pad_id + 1] * 30 + [predictor._sep_id]
     input_ids = torch.tensor([sample, sample], dtype=torch.long)
     windows = torch.export.Dim("windows", max=predictor.max_chunks)
     tokens = torch.export.Dim("tokens", max=predictor.chunk_size)
-    torch.onnx.export(
-        module,
-        (input_ids, torch.ones_like(input_ids)),
-        str(out / ONNX_MODEL),
-        input_names=["input_ids", "attention_mask"],
-        output_names=["logits"],
-        dynamic_shapes={
-            "input_ids": {0: windows, 1: tokens},
-            "attention_mask": {0: windows, 1: tokens},
-        },
-        opset_version=OPSET,
-        dynamo=True,
-        external_data=False,
-    )
+    with tempfile.TemporaryDirectory() as tmp:
+        single = Path(tmp) / ONNX_MODEL
+        torch.onnx.export(
+            module,
+            (input_ids, torch.ones_like(input_ids)),
+            str(single),
+            input_names=["input_ids", "attention_mask"],
+            output_names=["logits"],
+            dynamic_shapes={
+                "input_ids": {0: windows, 1: tokens},
+                "attention_mask": {0: windows, 1: tokens},
+            },
+            opset_version=OPSET,
+            dynamo=True,
+            external_data=False,
+        )
+        return save_sharded(single, out)
+
+
+def save_sharded(single: Path, out: Path) -> list[str]:
+    """Pasa los pesos de un ONNX de un solo archivo a archivos de menos de 100 MB."""
+    import onnx
+
+    for old in out.glob(f"{ONNX_MODEL}*"):
+        old.unlink()
+    model = onnx.load(str(single))
+    shards: list[str] = []
+    handle = None
+    size = 0
+    for tensor in model.graph.initializer:
+        data = tensor.raw_data
+        if len(data) < 1024:
+            continue  # los tensores chicos se quedan dentro del grafo
+        if len(data) > MAX_TENSOR_BYTES:
+            sys.exit(
+                f"El tensor {tensor.name} pesa {len(data) / 1e6:.0f} MB: no cabe en un archivo "
+                "de menos de 100 MB, así que este modelo no se puede subir a Vercel"
+            )
+        padding = (-size) % ALIGN
+        if handle is None or size + padding + len(data) > SHARD_BYTES:
+            if handle is not None:
+                handle.close()
+            shards.append(f"{ONNX_MODEL}.pesos-{len(shards):02d}")
+            handle = open(out / shards[-1], "wb")  # noqa: SIM115 (se cierra al cambiar de archivo)
+            size = padding = 0
+        handle.write(b"\0" * padding)
+        offset = size + padding
+        handle.write(data)
+        size = offset + len(data)
+        tensor.data_location = onnx.TensorProto.EXTERNAL
+        del tensor.external_data[:]
+        for key, value in (("location", shards[-1]), ("offset", str(offset)), ("length", str(len(data)))):
+            entry = tensor.external_data.add()
+            entry.key, entry.value = key, value
+        tensor.ClearField("raw_data")
+    if handle is not None:
+        handle.close()
+    onnx.save(model, str(out / ONNX_MODEL))
+    return [ONNX_MODEL, *shards]
 
 
 def parity_texts(check_db: Path | None) -> tuple[list[tuple[str, str]], str]:
@@ -143,10 +199,11 @@ def main() -> None:
         sys.exit("El orden de clases del artefacto no coincide con src/core/schema.py")
 
     args.out.mkdir(parents=True, exist_ok=True)
-    export(reference, args.out)
+    files = export(reference, args.out)
     shutil.copyfile(args.artifact / "encoder" / TOKENIZER, args.out / TOKENIZER)
     meta["onnx"] = {
         "file": ONNX_MODEL,
+        "files": files,
         "output": "logits por ventana",
         "cls_id": reference._cls_id,
         "sep_id": reference._sep_id,
@@ -172,8 +229,8 @@ def main() -> None:
         json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
 
-    size_mb = (args.out / ONNX_MODEL).stat().st_size / 1e6
-    print(f"{args.out / ONNX_MODEL}: {size_mb:.0f} MB")
+    sizes = [(args.out / name).stat().st_size / 1e6 for name in files]
+    print(f"{args.out}: {len(files)} archivos, {sum(sizes):.0f} MB, el mayor de {max(sizes):.0f} MB")
     print(
         f"Paridad con PyTorch en {parity['texts']} textos ({source}): "
         f"misma clase {parity['same_label']}, misma respuesta a 4 decimales "
