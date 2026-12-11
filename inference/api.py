@@ -13,6 +13,10 @@ Las probabilidades van en [0, 1] y suman 1.
 
 Uso local:
     IDEOGRAPH_ARTIFACT=models/beto-cribado-s42 uvicorn inference.api:app --port 8080
+
+Con el artefacto ONNX (el del despliegue en Vercel, sin PyTorch):
+    IDEOGRAPH_RUNTIME=onnx IDEOGRAPH_ARTIFACT=models/beto-cribado-s42-onnx \\
+        uvicorn inference.api:app --port 8080
 """
 
 from __future__ import annotations
@@ -51,10 +55,16 @@ async def lifespan(_app: FastAPI):
                 "Define IDEOGRAPH_ARTIFACT con la carpeta del artefacto exportado "
                 "(python -m inference.export_checkpoint …)"
             )
-        # Import diferido: PyTorch solo se carga en el servicio, no en los tests.
-        from inference.predictor import IdeologyPredictor
+        # Imports diferidos: ni PyTorch ni onnxruntime se cargan en los tests.
+        if os.environ.get("IDEOGRAPH_RUNTIME", "torch") == "onnx":
+            from inference.predictor_onnx import OnnxIdeologyPredictor
 
-        _state["predictor"] = IdeologyPredictor(artifact, device=os.environ.get("IDEOGRAPH_DEVICE"))
+            threads = os.environ.get("IDEOGRAPH_THREADS")
+            _state["predictor"] = OnnxIdeologyPredictor(artifact, threads=int(threads) if threads else None)
+        else:
+            from inference.predictor import IdeologyPredictor
+
+            _state["predictor"] = IdeologyPredictor(artifact, device=os.environ.get("IDEOGRAPH_DEVICE"))
     yield
 
 
