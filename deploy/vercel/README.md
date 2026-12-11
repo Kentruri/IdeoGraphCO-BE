@@ -8,6 +8,9 @@
 | API | https://ideographco-api.vercel.app/api/v1 | `ideographco-api` | `src/` y `data/demo.db`: 116 historias y 127 artículos, **sin textos completos** |
 | Modelo | https://ideographco-modelo.vercel.app | `ideographco-modelo` | `inference/` sin PyTorch y el ONNX de `beto-cribado-s42` |
 
+- Los pesos del modelo y la base viajan dentro de cada función y no se pueden descargar: `vercel.json`
+  deja como archivos estáticos solo `public/` (un `robots.txt` que pide no indexar). Sin esa línea,
+  Vercel serviría todo el paquete como estático.
 - Cuenta de Vercel `kevin-2856`, equipo `kentruris-projects-217dbec4`. Ningún proyecto está conectado a
   GitHub: todo se despliega con la CLI (`npx vercel@latest`) desde este Mac.
 - El front lee la lista, el detalle y la mesa de redacción desde la API. La API sirve las clasificaciones

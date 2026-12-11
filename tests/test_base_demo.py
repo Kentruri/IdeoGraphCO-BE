@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from scripts.base_demo import api_snapshot, build_demo_db
-from scripts.preparar_vercel import build_modelo, reset
+from scripts.preparar_vercel import TEMPLATES, build_modelo, common_files, reset
 from src.db.models import SkippedUrl
 from tests.conftest import make_story
 
@@ -56,3 +56,11 @@ def test_model_folder_needs_a_verified_onnx_artifact(tmp_path):
     (tmp_path / "ideographco.json").write_text(json.dumps(meta))
     with pytest.raises(SystemExit, match="no pasó la paridad"):
         build_modelo(tmp_path)
+
+
+def test_only_public_is_served_as_static_files(tmp_path):
+    """Sin esto, Vercel deja descargar los pesos del modelo y la base desde el dominio público."""
+    config = json.loads((TEMPLATES / "vercel.json").read_text(encoding="utf-8"))
+    assert config["outputDirectory"] == "public"
+    common_files(tmp_path, "api_index.py", "requirements-api.txt")
+    assert [p.name for p in (tmp_path / "public").iterdir()] == ["robots.txt"]

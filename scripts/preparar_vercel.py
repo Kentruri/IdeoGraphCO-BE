@@ -51,6 +51,10 @@ def reset(folder: Path) -> None:
 
 
 def common_files(folder: Path, index: str, requirements: str) -> None:
+    # Sin framework, Vercel sirve como estático todo lo que no es función: los pesos del modelo y la
+    # base quedarían descargables. vercel.json limita lo estático a public/, que solo lleva robots.txt.
+    (folder / "public").mkdir()
+    shutil.copyfile(TEMPLATES / "robots.txt", folder / "public" / "robots.txt")
     (folder / "api").mkdir()
     shutil.copyfile(TEMPLATES / index, folder / "api" / "index.py")
     shutil.copyfile(TEMPLATES / requirements, folder / "requirements.txt")
