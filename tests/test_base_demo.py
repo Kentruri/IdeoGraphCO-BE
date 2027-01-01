@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts import preparar_vercel
 from scripts.base_demo import api_snapshot, build_demo_db
 from scripts.preparar_vercel import TEMPLATES, build_modelo, common_files, reset
 from src.db.models import SkippedUrl
@@ -56,6 +57,31 @@ def test_model_folder_needs_a_verified_onnx_artifact(tmp_path):
     (tmp_path / "ideographco.json").write_text(json.dumps(meta))
     with pytest.raises(SystemExit, match="no pasó la paridad"):
         build_modelo(tmp_path)
+
+
+def test_model_folder_follows_the_verdict_of_the_export(tmp_path, monkeypatch):
+    """Con pesos de 8 bits basta el 99 %: decide el exportador, que deja el veredicto escrito."""
+    monkeypatch.setattr(preparar_vercel, "BUILD", tmp_path / "build")
+    artifact = tmp_path / "modelo"
+    artifact.mkdir()
+    for name in ("model.onnx", "model.onnx.pesos-00", "tokenizer.json"):
+        (artifact / name).write_text("{}")
+    parity = {"texts": 1000, "same_label": 993, "max_abs_diff": 0.2, "tolerance": None, "passed": True}
+    meta = {
+        "model_version": "xlmr-prueba",
+        "onnx": {"files": ["model.onnx", "model.onnx.pesos-00"], "parity": parity},
+    }
+    (artifact / "ideographco.json").write_text(json.dumps(meta))
+    folder = build_modelo(artifact)
+    assert (folder / "modelo" / "model.onnx.pesos-00").is_file()
+    # El servicio importa estos módulos al arrancar: sin ellos la función no sube.
+    assert (folder / "inference" / "outlet_templates.py").is_file()
+    assert not (folder / "inference" / "export_onnx.py").exists()
+
+    meta["onnx"]["parity"] = {**parity, "same_label": 980, "passed": False}
+    (artifact / "ideographco.json").write_text(json.dumps(meta))
+    with pytest.raises(SystemExit, match="no pasó la paridad"):
+        build_modelo(artifact)
 
 
 def test_only_public_is_served_as_static_files(tmp_path):
