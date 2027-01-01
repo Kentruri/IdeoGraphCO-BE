@@ -73,7 +73,10 @@ campo funciona igual que antes.
   `sin_encuadre.probability` suman 1.
 - El filtro `ideology` del listado usa lo que el modelo predijo: con
   `predicted: true`, la noticia sale con `ideology=sin_encuadre` y no con la
-  clase de su `label`. La explicación sigue usando `label`.
+  clase de su `label`.
+- Con `predicted: true` no hay clase que explicar: el detalle trae
+  `explanation: null` y `/explain` termina con `no_frame`. En las demás, la
+  segunda clase se explica si llega al 20 % entre las nueve.
 
 ## Endpoints
 
@@ -257,10 +260,10 @@ Si no, `200 text/event-stream`. Cada evento es una línea `event:` y una línea
 ```jsonc
 // evento explanation
 { "text": "La nota presenta el resultado electoral (3 o 4 frases)",
-  "classes": ["globalismo", "personalismo"],   // la predicha y, si llega al 20 %, la segunda
+  "classes": ["globalismo", "personalismo"],   // la predicha y, si llega al 20 % de lo que muestra la web, la segunda
   "support": { "globalismo": "medio", "personalismo": "bajo" },  // lectura del LLM, no acierto del clasificador
   "model": "claude-opus-5-5",
-  "prompt_version": "1",
+  "prompt_version": "2",
   "disclaimer": "Explicación redactada por IA a partir de la clase que asignó el modelo y del codebook." }
 ```
 
@@ -268,6 +271,7 @@ Códigos de `error`:
 
 - `busy`: ya hay una explicación en curso.
 - `not_political`: el filtro de politicidad rechazó el texto (solo con `GEMINI_API_KEY`). Trae `category` y `reason`.
+- `no_frame`: el modelo dejó el texto sin encuadre (`sin_encuadre.predicted`); llega después de `classification` y no gasta cuota.
 - `classifier_unavailable`: el clasificador no respondió.
 - `explainer_unavailable`: no hay binario `claude`, no hay sesión o se acabó la cuota.
 - `explanation_failed`: las dos redacciones rompieron una regla, o `claude -p` falló o superó el tiempo. `reason` dice cuál.

@@ -14,7 +14,7 @@ import pytest
 from src.adapters.story_adapter import EXPLANATION_DISCLAIMER
 from src.config import get_settings
 from src.explanation import codebook
-from src.explanation.basis import classes_to_explain, is_current
+from src.explanation.basis import classes_to_explain, is_current, output_shares
 from src.explanation.generator import (
     ClaudeCliExplainer,
     ExplainerUnavailable,
@@ -142,6 +142,26 @@ def test_classes_to_explain_covers_the_second_class_from_the_threshold():
         "personalismo",
     )
     assert classes_to_explain("globalismo", PROBABILITIES, 0.30) == ("globalismo", None)
+
+
+def test_the_second_class_weighs_what_the_page_shows():
+    """Con la novena salida, el 20 % se mide sobre el reparto entre las nueve."""
+    assert output_shares(PROBABILITIES, None) == PROBABILITIES
+
+    shares = output_shares(PROBABILITIES, {"probability": 0.30, "predicted": False})
+    assert sum(shares.values()) == pytest.approx(1, abs=1e-3)
+    assert shares["globalismo"] == pytest.approx(0.7 * 0.595)
+    # El personalismo baja de 27,1 % a 18,9 %, y sin_encuadre (30 %) no es una clase.
+    assert classes_to_explain("globalismo", shares, 0.20) == ("globalismo", None)
+
+
+def test_user_prompt_lists_the_ninth_output():
+    shares = output_shares(PROBABILITIES, {"probability": 0.30, "predicted": False})
+    prompt = explanation_user_prompt(
+        ExplanationRequest("Titular", ARTICLE_TEXT, shares, "globalismo", None)
+    )
+    assert "- globalismo: 41,6 %\n- sin encuadre: 30,0 %\n- personalismo: 18,9 %" in prompt
+    assert "sin encuadre" not in explanation_user_prompt(_request())
 
 
 def test_user_prompt_asks_for_the_second_class_only_when_it_weighs():
@@ -425,6 +445,25 @@ def test_run_explanations_fills_the_pending_and_is_idempotent(db_session):
     again = FakeExplainer()
     stats = run_explanations(db_session, again, get_settings())
     assert (stats.pending, stats.explained) == (0, 0) and again.requests == []
+
+
+def test_an_article_without_frame_gets_no_explanation(client, db_session):
+    framed, unframed = make_story(db_session, 1), make_story(db_session, 2)
+    framed.articles[0].classification_sin_encuadre = {"probability": 0.30, "predicted": False}
+    db_session.commit()
+    run_explanations(db_session, FakeExplainer(), get_settings())
+
+    # El modelo ya no le asigna una clase: la explicación que tenía deja de servirse.
+    unframed.articles[0].classification_sin_encuadre = {"probability": 0.80, "predicted": True}
+    db_session.commit()
+    assert not is_current(unframed.articles[0])
+    assert client.get(f"/api/v1/stories/{unframed.slug}").json()["explanation"] is None
+    assert client.get(f"/api/v1/stories/{framed.slug}").json()["explanation"] is not None
+
+    explainer = FakeExplainer()
+    assert select_pending(db_session) == []
+    assert run_explanations(db_session, explainer, get_settings(), force=True).explained == 1
+    assert explainer.requests[0].probabilities["sin_encuadre"] == 0.30
 
 
 def test_run_explanations_puts_the_visible_articles_first(db_session):

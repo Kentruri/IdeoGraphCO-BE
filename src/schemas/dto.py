@@ -198,6 +198,7 @@ class ExplainErrorDTO(BaseModel):
     code: Literal[
         "busy",
         "not_political",
+        "no_frame",
         "classifier_unavailable",
         "explainer_unavailable",
         "explanation_failed",

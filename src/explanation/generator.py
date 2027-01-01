@@ -79,6 +79,7 @@ _BANNED: list[tuple[re.Pattern, str]] = [
         "le atribuyó razonamientos al clasificador",
     ),
     (re.compile(r"\bBETO\b|\bcodebook\b", re.IGNORECASE), "nombró el clasificador o el codebook"),
+    (re.compile(r"\bsin[\s_]+encuadre\b", re.IGNORECASE), "nombró la salida «sin encuadre»"),
     (
         re.compile(
             r"\b(?:como|soy)\s+(?:una?\s+)?(?:ia|inteligencia artificial|modelo de lenguaje)\b",
