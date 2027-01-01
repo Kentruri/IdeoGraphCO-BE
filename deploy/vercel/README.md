@@ -73,6 +73,8 @@ npx vercel@latest deploy --prod
    explicaciones de las que cambiaron (`scripts/explicar.py`). Si no, la lista mostraría las clases del
    modelo viejo y la mesa las del nuevo. Ese comando también agrega a la base la columna de
    `sin_encuadre`, que una base anterior no tiene y sin la cual `preparar_vercel.py` no puede armar la API.
+   Si el modelo se exportó con 8 bits, clasifica con ese mismo ONNX (`IDEOGRAPH_RUNTIME=onnx`) y no con el
+   artefacto de PyTorch: en una prueba con las 127 noticias, tres mostraban otra clase.
 3. Arma las dos carpetas con `--modelo models/<nuevo>-onnx` y despliega la API y el modelo como arriba.
 
 ## Límites del plan gratuito
@@ -88,10 +90,40 @@ npx vercel@latest deploy --prod
   la API tardó unos 2 s y la del modelo unos 2,5 s; la primera clasificación en la mesa suma ambas
   esperas a la inferencia. Del front, solo la página de cada noticia (`/noticia/...`) es una función
   (de Node) que se duerme; las demás páginas son estáticas.
+- Con el clasificador final los tiempos suben: ver «Medidas del clasificador final».
 - 100 GB de transferencia y 5.000 optimizaciones de imagen al mes. Las fotos vienen de los medios.
   Cuando el optimizador de Vercel no logra traer una (hoy pasa con Las2orillas, que le responde 502), el
   front la pide directamente al medio.
 - Uso no comercial.
+
+## Medidas del clasificador final
+
+`final-xlm-roberta-large-s42` (XLM-RoBERTa large, nueve salidas) exportado con `--bits 8`, medido el 1 de enero
+de 2027 en un MacBook con M4 Pro en modo de bajo consumo, con un hilo y un límite de 2 GB. En Vercel todavía no
+se ha probado: esas filas son estimaciones.
+
+| | `beto-cribado-s42` (publicado) | `final-xlm-roberta-large-s42` |
+|---|---|---|
+| Artefacto | 447 MB | 635 MB |
+| Función con sus dependencias | 594 MB | unos 780 MB (estimado) |
+| Memoria máxima | 0,6 GB | 1,2 GB |
+| Mac, noticia típica (4.700 caracteres) | 3,9 s | 14,8 s |
+| Mac, la más larga de la base (23.000 caracteres) | 23,5 s | 76,5 s |
+| Vercel, noticia típica | 3 s | unos 11 s (estimado) |
+| Vercel, la más larga de la base | 15 s | entre 50 y 60 s (estimado) |
+| Clasificaciones al mes con 4 h de CPU | 4.800 | unas 1.300 (estimado) |
+
+- Paridad con las 3.491 noticias de validación de su corrida: la misma clase en 3.464 (99,23 %, con un mínimo de
+  99 %) y F1 macro de 0,762, frente a 0,761 antes de convertirlo. Las 960 más dudosas se compararon con el archivo
+  ONNX. Las otras 2.531, con la misma cuantización en PyTorch, que da la clase del ONNX en las 573 noticias que
+  pasaron por los dos.
+- Los tiempos del Mac son sin la unidad de matrices del procesador (`mlas.disable_kleidiai`), que Vercel no tiene.
+  Con ella bajan a 0,6 y 3,3 s para BETO y a 2,9 y 15,3 s para el clasificador final. La estimación para Vercel
+  multiplica los tiempos publicados de BETO por la relación entre los dos modelos en dos corridas: 3,7 y 3,8 con
+  la noticia típica, 4,1 y 3,3 con la más larga.
+- El mayor de sus archivos pesa 96 MB y la función sigue necesitando `VERCEL_SUPPORT_LARGE_FUNCTIONS=1`.
+- Si la espera resulta larga, los mismos pesos con las cuentas en int8 (`accuracy_level` 4) tardaron 7,9 y 38,0 s
+  en la misma prueba, cerca de la mitad. Su paridad está sin comprobar.
 
 ## Lo que no está en el despliegue
 
