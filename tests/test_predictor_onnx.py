@@ -11,9 +11,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from inference import api
+from inference.model_input import STRIPS_BOILERPLATE
 from inference.predictor_onnx import OnnxIdeologyPredictor
-from inference.result import to_classify_response
-from src.core.schema import IDEOLOGY_CLASSES
+from inference.result import check_classes, to_classify_response
+from src.core.schema import CLASSES_WITH_NO_FRAME, IDEOLOGY_CLASSES
 
 META = {
     "model_version": "beto-prueba",
@@ -51,6 +52,27 @@ def test_response_sums_one_and_gives_the_residual_to_the_winner():
     assert abs(sum(response["probabilities"].values()) - 1.0) < 1e-9
     assert all(round(p, 4) == p for p in response["probabilities"].values())
     assert response["model_version"] == "v1"
+    assert response["sin_encuadre"] is None
+
+
+@pytest.mark.parametrize(
+    ("ninth", "predicted"),
+    [(0.5, True), (0.3, False), (0.9999999, True), (0.0, False)],
+)
+def test_ninth_output_goes_apart_and_the_eight_still_sum_one(ninth, predicted):
+    """Las ocho se reparten lo que deja sin_encuadre, en la misma proporción."""
+    shares = [0.02, 0.6, 0.2, 0.08, 0.04, 0.03, 0.02, 0.01]
+    response = to_classify_response([(1 - ninth) * share for share in shares] + [ninth], "v9")
+    assert response["label"] == "institucionalismo"
+    assert list(response["probabilities"]) == IDEOLOGY_CLASSES
+    assert list(response["probabilities"].values()) == pytest.approx(shares)
+    assert abs(sum(response["probabilities"].values()) - 1.0) < 1e-9
+    assert response["sin_encuadre"] == {"probability": round(ninth, 4), "predicted": predicted}
+
+
+def test_another_number_of_outputs_is_an_error():
+    with pytest.raises(ValueError):
+        to_classify_response([0.1] * 10, "v10")
 
 
 def test_tokenizer_runs_without_truncation_or_padding():
@@ -82,10 +104,53 @@ def test_probabilities_are_the_softmax_of_the_mean_window_logits():
     assert sum(probs) == pytest.approx(1.0)
 
 
-def test_class_order_mismatch_fails_on_load():
-    meta = {**META, "classes": list(reversed(IDEOLOGY_CLASSES))}
+@pytest.mark.parametrize(
+    "classes",
+    [
+        list(reversed(IDEOLOGY_CLASSES)),
+        ["sin_encuadre", *IDEOLOGY_CLASSES],  # la novena va al final
+        [*IDEOLOGY_CLASSES, "otra"],
+        IDEOLOGY_CLASSES[:7],
+    ],
+)
+def test_class_order_mismatch_fails_on_load(classes):
     with pytest.raises(ValueError, match="orden de clases"):
-        _predictor(meta)
+        _predictor({**META, "classes": classes})
+
+
+def test_outputs_must_match_the_declared_classes():
+    check_classes(list(IDEOLOGY_CLASSES), 8)
+    check_classes(list(CLASSES_WITH_NO_FRAME), 9)
+    with pytest.raises(ValueError, match="9 salidas"):
+        check_classes(list(IDEOLOGY_CLASSES), 9)
+
+
+def test_a_nine_output_artifact_classifies_with_the_ninth_apart():
+    predictor = _predictor({**META, "classes": list(CLASSES_WITH_NO_FRAME)})
+    predictor._window_logits = lambda seq: [0.0, 2.0] + [0.0] * 6 + [4.0]
+    response = predictor.classify("Titular", "uno dos tres")
+    assert response["label"] == "institucionalismo"
+    total = math.exp(4.0) + math.exp(2.0) + 7
+    assert response["sin_encuadre"] == {"probability": round(math.exp(4.0) / total, 4), "predicted": True}
+    expected = math.exp(2.0) / (math.exp(2.0) + 7)  # el softmax de las ocho, sin la novena
+    assert response["probabilities"]["institucionalismo"] == pytest.approx(expected, abs=5e-4)
+
+
+@pytest.mark.parametrize(
+    ("meta", "expected"),
+    [
+        (META, "Titular\n\nEl Congreso votó.\nAnuncios."),
+        ({**META, STRIPS_BOILERPLATE: True}, "Titular\n\nEl Congreso votó."),
+    ],
+)
+def test_the_artifact_says_if_the_outlet_boilerplate_is_stripped(meta, expected):
+    """Un modelo entrenado sin esa limpieza, como beto-cribado-s42, recibe el texto de siempre."""
+    predictor = _predictor(meta)
+    seen = []
+    predictor._windows = lambda text: seen.append(text) or [[4, 5]]
+    predictor._window_logits = lambda seq: [0.0] * 8
+    predictor.predict_proba("Titular", "El Congreso votó.\nAnuncios.")
+    assert seen == [expected]
 
 
 def test_pytorch_artifact_is_rejected():
