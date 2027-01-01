@@ -71,7 +71,9 @@ campo funciona igual que antes.
   una clase entre las nueve es
   `(1 - sin_encuadre.probability) * probabilities[clase]`; esas ocho más
   `sin_encuadre.probability` suman 1.
-- Los filtros del listado y la explicación siguen usando `label`.
+- El filtro `ideology` del listado usa lo que el modelo predijo: con
+  `predicted: true`, la noticia sale con `ideology=sin_encuadre` y no con la
+  clase de su `label`. La explicación sigue usando `label`.
 
 ## Endpoints
 
@@ -86,7 +88,7 @@ con Y; `total_items` y `total_pages` cuentan lo que queda después de filtrar.
 | `page` | ≥ 1 (por defecto 1; si pasa de `total_pages`, se responde la última) | — |
 | `page_size` | 1 a 50 (por defecto 9) | — |
 | `source_category` | una de las 7 categorías | categoría del artículo representativo |
-| `ideology` | una o varias de las 8 clases, repitiendo el parámetro (`?ideology=populismo&ideology=progresismo`) o separadas por comas (`?ideology=populismo,progresismo`) | clase predicha (`classification.label`) del representativo; basta con que coincida una |
+| `ideology` | una o varias de las 8 clases o `sin_encuadre`, repitiendo el parámetro (`?ideology=populismo&ideology=progresismo`) o separadas por comas (`?ideology=populismo,sin_encuadre`) | lo que el modelo predijo para el representativo: su clase (`classification.label`) o `sin_encuadre`; basta con que coincida una |
 | `published_from` | fecha `YYYY-MM-DD` o fecha y hora ISO 8601 | `published_at` ≥ ese límite |
 | `published_to` | fecha `YYYY-MM-DD` o fecha y hora ISO 8601 | `published_at` ≤ ese límite |
 | `q` | texto, máx. 200 caracteres | título, subtítulo o medio de cualquier artículo de la story (sin tildes ni mayúsculas) |

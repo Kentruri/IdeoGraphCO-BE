@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
-from src.core.schema import IDEOLOGY_CLASSES, SOURCE_CATEGORIES  # noqa: E402
+from src.core.schema import CLASSES_WITH_NO_FRAME, SOURCE_CATEGORIES  # noqa: E402
 
 LIST_PAGE_SIZE = 50  # el máximo de la API: menos páginas que recorrer
 
@@ -76,7 +76,7 @@ def build_demo_db(origen: Path, destino: Path) -> dict[str, int]:
 def _list_queries() -> list[dict]:
     queries: list[dict] = [{}]
     queries += [{"source_category": category} for category in SOURCE_CATEGORIES]
-    queries += [{"ideology": [label]} for label in IDEOLOGY_CLASSES]
+    queries += [{"ideology": [label]} for label in CLASSES_WITH_NO_FRAME]
     queries += [{"q": term} for term in ("petro", "congreso", "paz", "elecciones", "xyz-sin-resultados")]
     queries += [{"published_from": "2026-11-01"}, {"published_to": "2026-10-31"}]
     return queries

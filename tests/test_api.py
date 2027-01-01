@@ -211,6 +211,26 @@ def test_filter_by_ideology(client, db_session):
     assert repeated["total_items"] == 2
 
 
+def test_filter_by_ideology_follows_the_prediction(client, db_session):
+    # Las tres tienen progresismo como la más probable de las ocho
+    eight_outputs = _story_with(db_session, 1, label="progresismo")
+    framed = _story_with(db_session, 2, label="progresismo")
+    no_frame = _story_with(db_session, 3, label="progresismo")
+    framed.articles[0].classification_sin_encuadre = {"probability": 0.2, "predicted": False}
+    no_frame.articles[0].classification_sin_encuadre = {"probability": 0.7, "predicted": True}
+    db_session.commit()
+
+    def slugs(query):
+        data = client.get(f"/api/v1/stories?ideology={query}").json()
+        assert data["total_items"] == len(data["items"])
+        return {item["slug"] for item in data["items"]}
+
+    assert slugs("progresismo") == {eight_outputs.slug, framed.slug}
+    assert slugs("sin_encuadre") == {no_frame.slug}
+    assert slugs("progresismo,sin_encuadre") == {eight_outputs.slug, framed.slug, no_frame.slug}
+    assert slugs("globalismo") == set()
+
+
 def test_filter_by_ideology_validation(client, db_session):
     make_story(db_session, 1)
     assert client.get("/api/v1/stories?ideology=anarquismo").status_code == 400
