@@ -176,10 +176,10 @@ entrenamiento (regla 2). `models/` no se versiona.
   ocho probabilidades siguen sumando 1 (ver `CONTRACT.md`). Con un modelo de
   ocho salidas va en `null`.
 
-**Modelo provisional:** `beto-cribado-s42` es BETO del cribado (una
-semilla, 5.000 artículos de entrenamiento, F1 Macro de validación 0,752).
-Sirve para construir el prototipo; se reemplaza exportando el modelo
-seleccionado del benchmark oficial con otra `--model-version`.
+**Modelo del prototipo:** `final-xlm-roberta-large-s42`, XLM-RoBERTa large
+con nueve salidas (ver `deploy/vercel/README.md`). El provisional fue
+`beto-cribado-s42`, BETO del cribado (una semilla, 5.000 artículos de
+entrenamiento, F1 Macro de validación 0,752).
 
 ### Cambiar de modelo y reclasificar lo guardado
 

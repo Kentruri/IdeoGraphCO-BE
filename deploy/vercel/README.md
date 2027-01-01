@@ -4,9 +4,9 @@
 
 | Pieza | URL | Proyecto de Vercel | Qué lleva |
 |---|---|---|---|
-| Front | https://ideographco.vercel.app | `ideographco` | `IdeoGraphCO-FE` en `main` (18d0be7), sin cambios |
+| Front | https://ideographco.vercel.app | `ideographco` | `IdeoGraphCO-FE` en `main` |
 | API | https://ideographco-api.vercel.app/api/v1 | `ideographco-api` | `src/` y `data/demo.db`: 116 historias y 127 artículos, **sin textos completos** |
-| Modelo | https://ideographco-modelo.vercel.app | `ideographco-modelo` | `inference/` sin PyTorch y el ONNX de `beto-cribado-s42` |
+| Modelo | https://ideographco-modelo.vercel.app | `ideographco-modelo` | `inference/` sin PyTorch y el ONNX de 8 bits de `final-xlm-roberta-large-s42` |
 
 - Los pesos del modelo y la base viajan dentro de cada función y no se pueden descargar: `vercel.json`
   deja como archivos estáticos solo `public/` (un `robots.txt` que pide no indexar). Sin esa línea,
@@ -15,11 +15,10 @@
   GitHub: todo se despliega con la CLI (`npx vercel@latest`) desde este Mac.
 - El front lee la lista, el detalle y la mesa de redacción desde la API. La API sirve las clasificaciones
   y explicaciones guardadas en la base, y para la mesa llama al modelo.
-- El modelo es el mismo checkpoint del prototipo, exportado a ONNX (`inference/export_onnx.py`). Da la
-  misma clase en los 127 artículos y la misma respuesta a 4 decimales que PyTorch (diferencia máxima
-  3,2e-6). La API pública nunca lee `articles.text`. La base reducida lo deja vacío y
-  `scripts/base_demo.py` verifica que las 143 respuestas públicas de la API son idénticas a las de la
-  base completa.
+- El modelo es el clasificador final, de nueve salidas, exportado a ONNX con pesos de 8 bits
+  (`inference/export_onnx.py`). Su paridad y sus tiempos están en «Medidas del clasificador final».
+- La API pública nunca lee `articles.text`. La base reducida lo deja vacío y `scripts/base_demo.py`
+  verifica que las respuestas públicas de la API son idénticas a las de la base completa.
 
 Variables de cada proyecto (ninguna es secreta):
 
@@ -29,24 +28,24 @@ Variables de cada proyecto (ninguna es secreta):
 - `ideographco-api`: `CLASSIFIER_MODE=http`, `CLASSIFIER_API_URL=https://ideographco-modelo.vercel.app`,
   `CLASSIFIER_TIMEOUT_SECONDS=120`, `CORS_ORIGINS=https://ideographco.vercel.app`,
   `DESK_EXPLANATION_MODE=off`, `EXPLANATION_MODE=off`.
-- `ideographco-modelo`: `VERCEL_SUPPORT_LARGE_FUNCTIONS=1`. La función pesa 594 MB y el límite normal
+- `ideographco-modelo`: `VERCEL_SUPPORT_LARGE_FUNCTIONS=1`. La función pesa 635 MB y el límite normal
   es 500 MB; con esta variable Vercel usa «Large Functions» (beta, hasta 5 GB).
 
 ## Cómo volver a desplegar
 
-Hoy todo está armado en el worktree `pg/IdeoGraphCO-BE-despliegue` (rama `feat/despliegue-vercel`). Ahí
-están el ONNX (`models/beto-cribado-s42-onnx`, fuera de git) y las carpetas `build/vercel/api` y
+Hoy todo está armado en el worktree `pg/IdeoGraphCO-BE-novena` (rama `feat/novena-clase`). Ahí está el ONNX
+(`models/final-xlm-roberta-large-s42-onnx8`, fuera de git) y las carpetas `build/vercel/api` y
 `build/vercel/modelo`, ya enlazadas con sus proyectos (`.vercel/`, que `preparar_vercel.py` conserva).
 La base completa y el entorno de Python son los de `pg/IdeoGraphCO-BE`.
 
 ```bash
-cd ~/Desktop/university/pg/IdeoGraphCO-BE-despliegue
-../IdeoGraphCO-BE/.venv/bin/python scripts/preparar_vercel.py --base ../IdeoGraphCO-BE/data/ideographco.db --modelo models/beto-cribado-s42-onnx
+cd ~/Desktop/university/pg/IdeoGraphCO-BE-novena
+../IdeoGraphCO-BE/.venv/bin/python scripts/preparar_vercel.py --base ../IdeoGraphCO-BE/data/ideographco.db --modelo models/final-xlm-roberta-large-s42-onnx8
 npx vercel@latest deploy --prod --cwd build/vercel/api
 npx vercel@latest deploy --prod --cwd build/vercel/modelo
 ```
 
-`--solo api` o `--solo modelo` arma una sola carpeta (la del modelo tarda más en subir: 447 MB). En otra
+`--solo api` o `--solo modelo` arma una sola carpeta (la del modelo tarda más en subir: 635 MB). En otra
 copia del repositorio, primero exporta el ONNX (paso 1 de la sección siguiente) y enlaza cada carpeta
 una vez: `npx vercel@latest link --yes --project ideographco-api --cwd build/vercel/api`, y lo mismo
 con `ideographco-modelo`.
@@ -99,22 +98,21 @@ front. El plan Hobby solo regresa al despliegue de producción inmediatamente an
 dos veces seguidas el mismo proyecto. Después de un regreso, Vercel deja de activar solo los despliegues nuevos: el
 siguiente necesita `promote`.
 
-Este procedimiento sale de la documentación de Vercel y todavía no se ha usado en esta cuenta.
+Este procedimiento sale de la documentación de Vercel. El regreso no se ha probado en esta cuenta.
 
 ## Límites del plan gratuito
 
-- Cada función tiene 2 GB de memoria y 1 vCPU. El modelo usó unos 0,7 GB en la prueba local. La duración máxima está
+- Cada función tiene 2 GB de memoria y 1 vCPU. El modelo llega a unos 0,9 GB. La duración máxima está
   configurada en 120 s (Hobby permite 300 s).
-- Clasificar en la mesa tarda unos 3 s para una noticia típica (unos 4.700 caracteres) y hasta 15 s para
-  la más larga (23.000 caracteres, 16 ventanas). En el Mac tarda 0,5 s y 2,2 s.
-- Hobby incluye 4 h de CPU activa al mes: a unos 3 s por noticia, alcanza para unas 4.800
+- Clasificar en la mesa tarda unos 13 s para una noticia típica (unos 4.700 caracteres) y algo más de un
+  minuto para la más larga (23.000 caracteres). Ver «Medidas del clasificador final».
+- Hobby incluye 4 h de CPU activa al mes: a unos 13 s por noticia, alcanza para unas 1.100
   clasificaciones. El plan Hobby no cobra excedentes: al pasar sus límites, Vercel avisa y puede pausar
   los proyectos hasta el mes siguiente.
 - Las funciones se duermen sin uso. Medido tras 10 a 20 minutos sin peticiones, la primera respuesta de
   la API tardó unos 2 s y la del modelo unos 2,5 s; la primera clasificación en la mesa suma ambas
   esperas a la inferencia. Del front, solo la página de cada noticia (`/noticia/...`) es una función
   (de Node) que se duerme; las demás páginas son estáticas.
-- Con el clasificador final los tiempos suben: ver «Medidas del clasificador final».
 - 100 GB de transferencia y 5.000 optimizaciones de imagen al mes. Las fotos vienen de los medios.
   Cuando el optimizador de Vercel no logra traer una (hoy pasa con Las2orillas, que le responde 502), el
   front la pide directamente al medio.
@@ -123,10 +121,10 @@ Este procedimiento sale de la documentación de Vercel y todavía no se ha usado
 ## Medidas del clasificador final
 
 `final-xlm-roberta-large-s42` (XLM-RoBERTa large, nueve salidas) exportado con `--bits 8`. El 1 de enero de 2027 se
-midió en Vercel, en dos vistas previas del proyecto `ideographco-modelo` (sin `--prod`). La página pública sigue con
-BETO. «Nivel 4» son los mismos pesos con las cuentas en int8 (`accuracy_level` 4 en lugar de 1).
+midió en Vercel antes de publicarlo, en dos vistas previas del proyecto `ideographco-modelo` (sin `--prod`).
+«Nivel 4» son los mismos pesos con las cuentas en int8 (`accuracy_level` 4 en lugar de 1).
 
-| En Vercel | `beto-cribado-s42` (publicado) | `final-xlm-roberta-large-s42` | Nivel 4 |
+| En Vercel | `beto-cribado-s42` (el anterior) | `final-xlm-roberta-large-s42` | Nivel 4 |
 |---|---|---|---|
 | Función, según `vercel inspect` | 488 MB | 635 MB | 635 MB |
 | Memoria máxima, de 2.048 MB | sin medir | 886 MB | 1.108 MB |
