@@ -71,11 +71,35 @@ npx vercel@latest deploy --prod
    Se detiene si cambia la clase en más del 1 %.
 2. Reclasifica la base con el modelo nuevo sirviéndose en local (`scripts/reclasificar.py`) y rehaz las
    explicaciones de las que cambiaron (`scripts/explicar.py`). Si no, la lista mostraría las clases del
-   modelo viejo y la mesa las del nuevo. Ese comando también agrega a la base la columna de
-   `sin_encuadre`, que una base anterior no tiene y sin la cual `preparar_vercel.py` no puede armar la API.
+   modelo viejo y la mesa las del nuevo. El primer comando también reclasifica las versiones trianguladas y
+   agrega a la base la columna de `sin_encuadre`, que una base anterior no tiene y sin la cual
+   `preparar_vercel.py` no puede armar la API. El segundo se salta las noticias sin encuadre.
    Si el modelo se exportó con 8 bits, clasifica con ese mismo ONNX (`IDEOGRAPH_RUNTIME=onnx`) y no con el
    artefacto de PyTorch: en una prueba con las 127 noticias, tres mostraban otra clase.
-3. Arma las dos carpetas con `--modelo models/<nuevo>-onnx` y despliega la API y el modelo como arriba.
+3. Arma las dos carpetas con `--modelo models/<nuevo>-onnx` y publica como dice la sección siguiente.
+
+### Publicar las tres piezas sin mezclar versiones
+
+Con `--skip-domain` cada pieza se sube sin recibir visitas, y `promote` la activa en segundos. El orden es front, API y
+modelo: el front nuevo funciona con la API y el modelo anteriores (solo falla el filtro «Sin encuadre»), mientras que el
+front anterior mostraría una clase en las noticias que quedaron sin encuadre. Cada `deploy` imprime su dirección, que
+hasta el `promote` solo abre con una sesión de Vercel.
+
+```bash
+npx vercel@latest deploy --prod --skip-domain --cwd ../IdeoGraphCO-FE-despliegue
+npx vercel@latest deploy --prod --skip-domain --cwd build/vercel/api
+npx vercel@latest deploy --prod --skip-domain --cwd build/vercel/modelo
+npx vercel@latest promote <dirección del front>
+npx vercel@latest promote <dirección de la API>
+npx vercel@latest promote <dirección del modelo>
+```
+
+Para volver atrás, `npx vercel@latest rollback <id anterior>` en cada proyecto y en el orden inverso: modelo, API y
+front. El plan Hobby solo regresa al despliegue de producción inmediatamente anterior, así que conviene no publicar
+dos veces seguidas el mismo proyecto. Después de un regreso, Vercel deja de activar solo los despliegues nuevos: el
+siguiente necesita `promote`.
+
+Este procedimiento sale de la documentación de Vercel y todavía no se ha usado en esta cuenta.
 
 ## Límites del plan gratuito
 
