@@ -89,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Cambiaron de clase {stats.label_changed} de {stats.reclassified} ({share:.1%})")
     for (old, new), count in stats.transitions.most_common():
         print(f"  {old or 'sin clase'} → {new}: {count}")
+    if stats.no_frame:
+        print(f"Sin encuadre según el modelo: {stats.no_frame} de {stats.reclassified}")
     if stats.aborted:
         print(f"Detenido: {stats.aborted}")
     elif stats.failures:

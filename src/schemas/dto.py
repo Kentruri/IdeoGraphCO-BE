@@ -23,10 +23,23 @@ CLASSIFY_MAX_TEXT_CHARS = 30_000
 CLASSIFY_MIN_TEXT_CHARS = 40
 
 
+class NoFrameDTO(BaseModel):
+    """Novena salida del clasificador: el texto no tiene un encuadre ideológico."""
+
+    # Frente a las otras ocho, en [0, 1]. Las de `probabilities` se reparten el
+    # resto: entre las nueve, la de cada clase es (1 - probability) por la suya.
+    probability: float = Field(ge=0.0, le=1.0)
+    # Es la más probable de las nueve: el modelo no predice ninguna ideología y
+    # `label` es solo la que le sigue.
+    predicted: bool
+
+
 class ClassificationDTO(BaseModel):
     label: str
     probabilities: dict[str, float]
     model_version: str
+    # null si clasificó un modelo de ocho salidas.
+    sin_encuadre: NoFrameDTO | None = None
 
 
 class ClassifyRequestDTO(BaseModel):

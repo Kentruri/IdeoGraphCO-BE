@@ -561,7 +561,8 @@ def test_explain_streams_classification_then_the_explanation(client, desk_on, ex
     ]
     classification = events[0][1]
     assert classification["label"] == label
-    assert classification["model_version"] == "mock-0.1.0"
+    assert classification["model_version"] == "mock-0.2.0"
+    assert set(classification["sin_encuadre"]) == {"probability", "predicted"}
     assert classification["political_filter"] == "disabled"
     assert [data for name, data in events if name == "status"] == [
         {"phase": "thinking"},
@@ -857,6 +858,15 @@ def test_a_review_is_stored_with_both_readings(client, db_session, desk_on):
     assert review.revised_text is None
     assert review.fits_text == "en_parte" and review.neutral is True
     assert review.notes == "El personalismo es leve."
+    assert review.classification_sin_encuadre is None  # una mesa anterior al campo
+
+
+def test_a_review_keeps_the_ninth_output(client, db_session, desk_on):
+    no_frame = {"probability": 0.31, "predicted": False}
+    body = _review(**{"classification.sin_encuadre": no_frame})
+    data = client.post("/api/v1/explanation-reviews", json=body).json()
+    review = db_session.get(ExplanationReview, data["id"])
+    assert review.classification_sin_encuadre == no_frame
 
 
 @pytest.mark.parametrize(
@@ -874,6 +884,7 @@ def test_a_review_is_stored_with_both_readings(client, db_session, desk_on):
         ({"review.revised_text": "x" * 2001}, "2000"),
         ({"classification.probabilities": {"globalismo": 1.0}}, "8 clases"),
         ({"classification.probabilities.globalismo": 0.9}, "sumar 1"),
+        ({"classification.sin_encuadre": {"probability": 1.4, "predicted": True}}, "less than"),
         ({"text": "muy corto"}, "40"),
     ],
 )

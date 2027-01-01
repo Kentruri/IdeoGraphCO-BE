@@ -1,6 +1,6 @@
 """ORM → DTO. Si el contrato cambia, se toca aquí y en schemas/dto.py."""
 
-from src.core.schema import ARTICLE_CLASSIFICATION_DONE
+from src.core.schema import ARTICLE_CLASSIFICATION_DONE, NO_FRAME_LABEL
 from src.db.models import Article, Story
 from src.explanation.basis import is_current
 from src.ingestion.sources import source_display_name
@@ -48,6 +48,7 @@ def classification_dto(article: Article) -> ClassificationDTO | None:
         label=article.classification_label,
         probabilities=article.classification_probabilities,
         model_version=article.classification_model_version or "unknown",
+        sin_encuadre=article.classification_sin_encuadre,
     )
 
 
@@ -99,6 +100,7 @@ def _synthesis_classification(story: Story) -> ClassificationDTO | None:
         label=data["label"],
         probabilities=data["probabilities"],
         model_version=data.get("model_version") or "unknown",
+        sin_encuadre=data.get(NO_FRAME_LABEL),
     )
 
 

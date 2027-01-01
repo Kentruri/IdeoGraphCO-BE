@@ -201,6 +201,7 @@ async def _explain(
             label=result.label,
             probabilities=result.probabilities,
             model_version=result.model_version,
+            sin_encuadre=result.sin_encuadre,
             political_filter=screening.political_filter,
         ),
     )

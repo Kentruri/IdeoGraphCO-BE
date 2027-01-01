@@ -24,7 +24,11 @@ from sqlalchemy.orm import Session, selectinload
 from src.classifier.client import ClassifierClient
 from src.config import Settings
 from src.core.ids import new_story_id, slugify
-from src.core.schema import ARTICLE_CLASSIFICATION_DONE, STORY_STATUS_PUBLISHED
+from src.core.schema import (
+    ARTICLE_CLASSIFICATION_DONE,
+    NO_FRAME_LABEL,
+    STORY_STATUS_PUBLISHED,
+)
 from src.db.models import Article, Story
 from src.ingestion.pipeline import ingest_urls
 from src.ingestion.sources import source_display_name
@@ -210,6 +214,7 @@ def synthesize_story(
             "label": classification.label,
             "probabilities": classification.probabilities,
             "model_version": classification.model_version,
+            NO_FRAME_LABEL: classification.sin_encuadre,
         }
         if classification is not None
         else None

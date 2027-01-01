@@ -1,5 +1,8 @@
 from datetime import UTC, datetime
 
+from sqlalchemy import text
+
+from src.db.session import get_engine, init_db
 from tests.conftest import _uniform_probabilities, make_story
 
 
@@ -108,6 +111,63 @@ def test_detail_with_synthesized(client, db_session):
     assert data["synthesized"]["body"] == ["Párrafo uno.", "Párrafo dos."]
     assert "generado" in data["synthesized"]["disclaimer"].lower()
     assert len(data["sources"]) == 4
+
+
+def test_the_ninth_output_reaches_the_list_the_sources_and_the_synthesis(client, db_session):
+    story = make_story(db_session, 1, synthesized=True, extra_sources=2)
+    no_frame = {"probability": 0.81, "predicted": True}
+    rep, other, old = story.articles
+    rep.classification_sin_encuadre = no_frame
+    other.classification_sin_encuadre = {"probability": 0.04, "predicted": False}
+    assert old.classification_sin_encuadre is None  # clasificado por un modelo de ocho salidas
+    story.synthesized_classification = {
+        "label": "populismo",
+        "probabilities": _uniform_probabilities("populismo"),
+        "model_version": "test-2.0",
+        "sin_encuadre": no_frame,
+    }
+    db_session.commit()
+
+    item = client.get("/api/v1/stories").json()["items"][0]
+    assert item["classification"]["sin_encuadre"] == no_frame
+    assert item["classification"]["label"] == "populismo"
+    assert len(item["classification"]["probabilities"]) == 8
+
+    detail = client.get(f"/api/v1/stories/{story.slug}").json()
+    assert detail["classification"]["sin_encuadre"] == no_frame
+    assert [s["classification"]["sin_encuadre"] for s in detail["sources"]] == [
+        no_frame,
+        {"probability": 0.04, "predicted": False},
+        None,
+    ]
+    assert detail["synthesized"]["classification"]["sin_encuadre"] == no_frame
+
+
+def test_a_synthesis_stored_before_the_ninth_output_serves_null(client, db_session):
+    story = make_story(db_session, 1, synthesized=True, extra_sources=2)
+    story.synthesized_classification = {
+        "label": "populismo",
+        "probabilities": _uniform_probabilities("populismo"),
+        "model_version": "test-1.0",
+    }
+    db_session.commit()
+    detail = client.get(f"/api/v1/stories/{story.slug}").json()
+    assert detail["synthesized"]["classification"]["sin_encuadre"] is None
+
+
+def test_a_database_without_the_ninth_output_gets_its_column(db_session):
+    """Una base creada con el código anterior: al arrancar se agrega la columna, en NULL."""
+    make_story(db_session, 1)
+    db_session.close()
+    with get_engine().begin() as connection:
+        for table in ("articles", "explanation_reviews"):
+            connection.execute(text(f"ALTER TABLE {table} DROP COLUMN classification_sin_encuadre"))
+
+    init_db()
+
+    with get_engine().connect() as connection:
+        rows = connection.execute(text("SELECT classification_sin_encuadre FROM articles")).all()
+    assert rows == [(None,)]
 
 
 def test_detail_404(client):

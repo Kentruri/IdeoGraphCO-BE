@@ -114,6 +114,7 @@ def _classify_article(article: Article, classifier: ClassifierClient) -> bool:
     article.classification_label = result.label
     article.classification_probabilities = result.probabilities
     article.classification_model_version = result.model_version
+    article.classification_sin_encuadre = result.sin_encuadre
     return True
 
 

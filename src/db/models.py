@@ -45,7 +45,7 @@ class Story(Base):
     synthesized_model: Mapped[str | None] = mapped_column(String(80), nullable=True)
     synthesized_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     # Clasificación de la síntesis con el mismo modelo que la original
-    # ({label, probabilities, model_version}), para comparar encuadres.
+    # ({label, probabilities, model_version, sin_encuadre}), para comparar encuadres.
     synthesized_classification: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
@@ -99,6 +99,10 @@ class Article(Base):
     classification_label: Mapped[str | None] = mapped_column(String(32), nullable=True)
     classification_probabilities: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     classification_model_version: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # Novena salida ({probability, predicted}); null si clasificó un modelo de ocho.
+    classification_sin_encuadre: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
 
     # Explicación de la clasificación en lenguaje natural (src/explanation). La
     # redacta un LLM a partir del texto, la distribución y el codebook; no es el
@@ -154,6 +158,9 @@ class ExplanationReview(Base):
     classification_label: Mapped[str] = mapped_column(String(32))
     classification_probabilities: Mapped[dict] = mapped_column(JSON)
     classification_model_version: Mapped[str] = mapped_column(String(80))
+    classification_sin_encuadre: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
 
     # Lo que entregó el LLM (evento `explanation` de /explain).
     explanation_text: Mapped[str] = mapped_column(Text)

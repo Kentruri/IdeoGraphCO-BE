@@ -46,6 +46,8 @@ class ReclassifyStats:
     processed: int = 0
     reclassified: int = 0
     label_changed: int = 0
+    # Reclasificados en los que el modelo predijo sin_encuadre
+    no_frame: int = 0
     failures: int = 0
     batches: int = 0
     remaining: int = 0
@@ -67,7 +69,8 @@ class ReclassifyStats:
     def summary(self) -> str:
         return (
             f"procesados={self.processed} reclasificados={self.reclassified} "
-            f"cambiaron_de_clase={self.label_changed} fallos={self.failures} "
+            f"cambiaron_de_clase={self.label_changed} sin_encuadre={self.no_frame} "
+            f"fallos={self.failures} "
             f"lotes={self.batches} restantes={self.remaining}"
         )
 
@@ -169,7 +172,9 @@ def run_reclassify(
             article.classification_label = result.label
             article.classification_probabilities = result.probabilities
             article.classification_model_version = result.model_version
+            article.classification_sin_encuadre = result.sin_encuadre
             stats.reclassified += 1
+            stats.no_frame += bool(result.sin_encuadre and result.sin_encuadre["predicted"])
             if old_label != result.label:
                 stats.label_changed += 1
                 changed_in_batch += 1

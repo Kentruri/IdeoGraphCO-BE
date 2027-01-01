@@ -1,4 +1,5 @@
 import httpx
+import pytest
 
 from src.classifier.client import HttpClassifierClient, MockClassifierClient
 from src.core.ids import article_id, slugify
@@ -29,7 +30,19 @@ def test_mock_classifier_valid_distribution():
     assert result.label == max(result.probabilities, key=result.probabilities.get)
     # Determinista: mismo texto → misma salida
     again = classifier.classify("Título", "Texto de prueba sobre política " * 20)
-    assert again.probabilities == result.probabilities
+    assert again == result
+    # La novena salida es coherente con las ocho: gana si supera a la mayor,
+    # que entre las nueve vale (1 - p) por su probabilidad.
+    no_frame = result.sin_encuadre
+    top = (1 - no_frame["probability"]) * max(result.probabilities.values())
+    assert no_frame["predicted"] == (no_frame["probability"] > top)
+
+
+def test_mock_classifier_predicts_both_with_and_without_frame():
+    """Para probar el aviso de «sin encuadre» sin el modelo real hacen falta los dos casos."""
+    results = [MockClassifierClient().classify(f"Titular {i}", "Texto") for i in range(200)]
+    share = sum(r.sin_encuadre["predicted"] for r in results) / len(results)
+    assert 0.1 < share < 0.4
 
 
 def test_make_snippet_word_boundary():
@@ -76,19 +89,61 @@ def test_normalize_for_search():
     assert escape_like("50%_a") == "50\\%\\_a"
 
 
-def test_http_classifier_rejects_invalid_label(monkeypatch):
-    def fake_post(url, json=None, timeout=None):
-        request = httpx.Request("POST", url)
-        return httpx.Response(
-            200,
-            json={
-                "label": "neutral",  # fuera de las 8 clases
-                "probabilities": {cls: 0.125 for cls in IDEOLOGY_CLASSES},
-                "model_version": "x",
-            },
-            request=request,
-        )
+@pytest.fixture()
+def classify_with(monkeypatch):
+    """Lo que entiende el cliente HTTP si el servicio responde la base más `overrides`."""
 
-    monkeypatch.setattr(httpx, "post", fake_post)
-    client = HttpClassifierClient("http://clasificador.test")
-    assert client.classify("t", "texto") is None
+    def _classify(**overrides):
+        payload = {
+            "label": "populismo",
+            "probabilities": {cls: 0.125 for cls in IDEOLOGY_CLASSES},
+            "model_version": "x",
+            **overrides,
+        }
+
+        def fake_post(url, json=None, timeout=None):
+            return httpx.Response(200, json=payload, request=httpx.Request("POST", url))
+
+        monkeypatch.setattr(httpx, "post", fake_post)
+        return HttpClassifierClient("http://clasificador.test").classify("t", "texto")
+
+    return _classify
+
+
+def test_http_classifier_rejects_invalid_label(classify_with):
+    assert classify_with(label="neutral") is None  # fuera de las 8 clases
+    # La novena salida nunca es la etiqueta: va en su campo.
+    assert classify_with(label="sin_encuadre") is None
+
+
+def test_http_classifier_reads_the_ninth_output(classify_with):
+    no_frame = {"probability": 0.62, "predicted": True}
+    result = classify_with(sin_encuadre=no_frame)
+    assert result.label == "populismo"
+    assert set(result.probabilities) == set(IDEOLOGY_CLASSES)
+    assert result.sin_encuadre == no_frame
+
+
+def test_http_classifier_accepts_an_eight_output_service(classify_with):
+    assert classify_with().sin_encuadre is None  # un servicio anterior al campo
+    assert classify_with(sin_encuadre=None).sin_encuadre is None
+
+
+@pytest.mark.parametrize(
+    "no_frame",
+    [
+        0.62,
+        {"probability": 1.2, "predicted": True},
+        {"probability": "0.62", "predicted": True},
+        {"probability": True, "predicted": True},
+        {"probability": 0.62, "predicted": "sí"},
+        {"probability": 0.62},
+    ],
+)
+def test_http_classifier_rejects_a_malformed_ninth_output(classify_with, no_frame):
+    assert classify_with(sin_encuadre=no_frame) is None
+
+
+def test_http_classifier_rejects_a_ninth_class_among_the_eight(classify_with):
+    probabilities = {cls: 0.1 for cls in IDEOLOGY_CLASSES} | {"sin_encuadre": 0.2}
+    assert classify_with(probabilities=probabilities) is None

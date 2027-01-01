@@ -1,4 +1,4 @@
-# Contrato BE ↔ FE — v2 (2026-07-29; `/classify` con filtro de dominio y filtros del listado, 2026-11-04; explicación de la clasificación, 2026-11-10; explicación en vivo y fichas de revisión, 2026-11-18)
+# Contrato BE ↔ FE — v2 (2026-07-29; `/classify` con filtro de dominio y filtros del listado, 2026-11-04; explicación de la clasificación, 2026-11-10; explicación en vivo y fichas de revisión, 2026-11-18; novena salida `sin_encuadre`, 2027-01-01)
 
 Contrato de datos entre **IdeoGraphCO-BE** (este repo) e **IdeoGraphCO-FE**.
 Todos los campos van en `snake_case`.
@@ -49,11 +49,29 @@ globalismo, conservadurismo, progresismo`
 ```jsonc
 // ClassificationDTO — presente en cada article clasificado
 {
-  "label": "populismo",                  // argmax
+  "label": "populismo",                  // la más probable de las 8
   "probabilities": { "personalismo": 0.12, /* …8 claves, suman 1.0 */ },
-  "model_version": "mock-0.1.0"          // o la versión real del clasificador
+  "model_version": "mock-0.2.0",         // o la versión real del clasificador
+  "sin_encuadre": {                      // null si clasificó un modelo de ocho salidas
+    "probability": 0.18,                 // frente a las ocho clases, en [0, 1]
+    "predicted": false                   // true si es la más probable de las nueve
+  }
 }
 ```
+
+**`sin_encuadre`** es la novena salida del clasificador final: el texto es
+político, pero no encuadra ideológicamente el hecho. No es una clase
+ideológica, así que va aparte y lo demás no cambia: `label` siempre es una de
+las ocho, y `probabilities` trae las ocho y suma 1. Un cliente que ignore el
+campo funciona igual que antes.
+
+- Con `predicted: true` el modelo no le asigna ninguna ideología al texto:
+  `label` es solo la más probable de las ocho.
+- `probabilities` dice cómo se reparten las ocho entre sí. La probabilidad de
+  una clase entre las nueve es
+  `(1 - sin_encuadre.probability) * probabilities[clase]`; esas ocho más
+  `sin_encuadre.probability` suman 1.
+- Los filtros del listado y la explicación siguen usando `label`.
 
 ## Endpoints
 
@@ -192,6 +210,7 @@ caracteres). Tres casos:
 // 200 → ClassificationDTO + political_filter
 { "label": "institucionalismo", "probabilities": { /* 8 clases */ },
   "model_version": "beto-cribado-s42",
+  "sin_encuadre": null,                // o { "probability": 0.18, "predicted": false }
   "political_filter": "disabled" }   // "disabled" | "passed" | "unavailable" (ver tabla)
 
 // 422 not_political → solo con clave: el filtro dice que no es una noticia política colombiana
@@ -285,8 +304,9 @@ el texto pegado, y solo cuando alguien guarda la ficha.
 ```
 
 422 (formato estándar de FastAPI) si `probabilities` no trae las 8 clases, una
-sale del rango de 0 a 1 o no suman 1 (tolerancia 0,01); si la primera clase
-explicada no es la predicha; si hay una clase desconocida o repetida; si
+sale del rango de 0 a 1 o no suman 1 (tolerancia 0,01); si
+`sin_encuadre.probability` sale de ese rango; si la primera clase explicada no
+es la predicha; si hay una clase desconocida o repetida; si
 `explanation.support` o `review.support` no califican exactamente cada clase
 explicada; si un nivel no es alto, medio o bajo, o si un largo se pasa.
 
@@ -304,7 +324,8 @@ explicada; si un nivel no es alto, medio o bajo, o si un largo se pasa.
    en el item de listado nunca es `null` (una story no se publica sin
    clasificar su representativo).
 4. Campos nullable: `subtitle`, `author`, `image_url`, `explanation`,
-   `synthesized`, `sources[].classification`.
+   `synthesized`, `sources[].classification` y `sin_encuadre` dentro de
+   cualquier clasificación.
 5. `explanation` va bajo la clase predicha, siempre con su `disclaimer`
    visible. Si es `null` no se muestra nada en su lugar. Explica la
    clasificación del detalle (la del representativo), no la de las demás

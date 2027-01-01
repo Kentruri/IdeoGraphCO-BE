@@ -1,7 +1,7 @@
 """Reclasificación por cambio de modelo (scripts/reclasificar.py) con el clasificador mock.
 
 Las stories de `make_story` quedan clasificadas con la versión "test-1.0" y
-la clase "populismo"; el mock responde con "mock-0.1.0", así que todo lo
+la clase "populismo"; el mock responde con "mock-0.2.0", así que todo lo
 sembrado está desactualizado frente al modelo "servido".
 """
 
@@ -98,6 +98,25 @@ def test_reclassifies_outdated_and_counts_label_changes(db_session):
         assert article.classification_model_version == MOCK_VERSION
         assert article.classification_label == expected[article.id].label
         assert article.classification_probabilities == expected[article.id].probabilities
+        assert article.classification_sin_encuadre == expected[article.id].sin_encuadre
+    assert stats.no_frame == sum(r.sin_encuadre["predicted"] for r in expected.values())
+
+
+def test_an_eight_output_model_clears_the_ninth_output(db_session):
+    """Volver a un modelo de ocho salidas no deja el aviso del anterior."""
+    story = make_story(db_session, 0)
+    story.articles[0].classification_sin_encuadre = {"probability": 0.9, "predicted": True}
+    db_session.commit()
+
+    class EightOutputs(MockClassifierClient):
+        def classify(self, title, text):
+            result = super().classify(title, text)
+            result.sin_encuadre = None
+            return result
+
+    stats = run_reclassify(db_session, EightOutputs())
+    assert stats.reclassified == 1 and stats.no_frame == 0
+    assert _articles(db_session)[0].classification_sin_encuadre is None
 
 
 def test_second_run_has_nothing_to_do(db_session):
