@@ -92,10 +92,11 @@ def build_modelo(modelo: Path) -> Path:
         sys.exit(f"{modelo} no es un artefacto ONNX verificado (python -m inference.export_onnx)")
     # Los artefactos anteriores a los pesos de 8 bits no traen `passed`: todos los
     # textos debían conservar la clase y las probabilidades.
-    passed = parity.get(
-        "passed",
-        parity["same_label"] == parity["texts"] and parity["max_abs_diff"] <= parity["tolerance"],
-    )
+    passed = parity.get("passed")
+    if passed is None:
+        passed = (
+            parity["same_label"] == parity["texts"] and parity["max_abs_diff"] <= parity["tolerance"]
+        )
     if not passed:
         sys.exit(f"{modelo} no pasó la paridad con PyTorch: {parity}")
 

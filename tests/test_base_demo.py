@@ -59,14 +59,15 @@ def test_model_folder_needs_a_verified_onnx_artifact(tmp_path):
         build_modelo(tmp_path)
 
 
-def test_model_folder_follows_the_verdict_of_the_export(tmp_path, monkeypatch):
+@pytest.mark.parametrize("same_label", [993, 1000])
+def test_model_folder_follows_the_verdict_of_the_export(tmp_path, monkeypatch, same_label):
     """Con pesos de 8 bits basta el 99 %: decide el exportador, que deja el veredicto escrito."""
     monkeypatch.setattr(preparar_vercel, "BUILD", tmp_path / "build")
     artifact = tmp_path / "modelo"
     artifact.mkdir()
     for name in ("model.onnx", "model.onnx.pesos-00", "tokenizer.json"):
         (artifact / name).write_text("{}")
-    parity = {"texts": 1000, "same_label": 993, "max_abs_diff": 0.2, "tolerance": None, "passed": True}
+    parity = {"texts": 1000, "same_label": same_label, "max_abs_diff": 0.2, "tolerance": None, "passed": True}
     meta = {
         "model_version": "xlmr-prueba",
         "onnx": {"files": ["model.onnx", "model.onnx.pesos-00"], "parity": parity},
