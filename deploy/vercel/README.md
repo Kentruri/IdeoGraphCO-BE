@@ -65,9 +65,14 @@ npx vercel@latest deploy --prod
    con `onnx==1.23.2`, `onnxscript==0.7.2` y `onnxruntime==1.32.0` instalados (las versiones probadas):
    `HF_HUB_OFFLINE=1 python -m inference.export_onnx --artifact ../IdeoGraphCO-BE/models/<nuevo> --out models/<nuevo>-onnx --check-db ../IdeoGraphCO-BE/data/ideographco.db`.
    Se detiene si alguna clase difiere de la de PyTorch.
+   XLM-RoBERTa large pesa 2,2 GB y no cabe así. Se exporta con `--bits 8`, que guarda cada peso en un
+   byte y hace las cuentas en fp32, y la paridad se mide con las noticias de validación de su corrida:
+   `--check-run <corrida>/val_predictions.jsonl <paquete>/dataset_9clases.jsonl` en lugar de `--check-db`.
+   Se detiene si cambia la clase en más del 1 %.
 2. Reclasifica la base con el modelo nuevo sirviéndose en local (`scripts/reclasificar.py`) y rehaz las
    explicaciones de las que cambiaron (`scripts/explicar.py`). Si no, la lista mostraría las clases del
-   modelo viejo y la mesa las del nuevo.
+   modelo viejo y la mesa las del nuevo. Ese comando también agrega a la base la columna de
+   `sin_encuadre`, que una base anterior no tiene y sin la cual `preparar_vercel.py` no puede armar la API.
 3. Arma las dos carpetas con `--modelo models/<nuevo>-onnx` y despliega la API y el modelo como arriba.
 
 ## Límites del plan gratuito

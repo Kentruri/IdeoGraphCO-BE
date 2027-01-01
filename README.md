@@ -26,7 +26,8 @@ FastAPI (Hugging Face Spaces) ──► IdeoGraphCO-FE (Next.js)
   distintos sobre el mismo hecho; con ≥3 guarda la versión triangulada que
   redacta el LLM y su clasificación).
 - **articles**: cada artículo real de un medio, con su **propia**
-  clasificación (label + distribución softmax de 8 clases + model_version).
+  clasificación (label + distribución softmax de 8 clases + model_version y,
+  con el clasificador final, la novena salida `sin_encuadre`).
 - El texto completo de los artículos es **solo interno** (clasificación /
   síntesis); la API pública expone título + snippet + link al medio.
 
@@ -149,7 +150,7 @@ con las mismas versiones del entrenamiento).
 python -m inference.export_checkpoint \
     --checkpoint ../IdeoGraphCO/logs/checkpoints/cribado/beto__seed42/best.ckpt \
     --metrics ../IdeoGraphCO/logs/benchmark/cribado/beto__seed42/metrics.json \
-    --model-version beto-cribado-s42 --out models/beto-cribado-s42
+    --model-version beto-cribado-s42 --no-strips-boilerplate --out models/beto-cribado-s42
 
 # 2. Levantar el servicio
 IDEOGRAPH_ARTIFACT=models/beto-cribado-s42 uvicorn inference.api:app --port 8080
@@ -164,6 +165,16 @@ predictor verifica el orden contra `src/core/schema.py` al cargar
 (reglas 1 y 3 de `docs/traspaso-inferencia-BE.md` en IdeoGraphCO). La
 entrada se compone con `inference/model_input.py`, copia literal de la del
 entrenamiento (regla 2). `models/` no se versiona.
+
+- **Limpieza de plantillas.** Los modelos entrenados desde diciembre de 2026
+  vieron los textos sin la plantilla de cada medio («Lea también: …», avisos,
+  listas de otras notas). El servicio repite esa limpieza
+  (`inference/outlet_templates.py`) solo si el artefacto lo dice, con
+  `--strips-boilerplate` al exportar. `beto-cribado-s42` se entrenó sin ella.
+- **Novena salida.** El clasificador final reconoce además los textos sin
+  encuadre ideológico. El servicio la manda aparte, en `sin_encuadre`, y las
+  ocho probabilidades siguen sumando 1 (ver `CONTRACT.md`). Con un modelo de
+  ocho salidas va en `null`.
 
 **Modelo provisional:** `beto-cribado-s42` es BETO del cribado (una
 semilla, 5.000 artículos de entrenamiento, F1 Macro de validación 0,752).
@@ -182,7 +193,7 @@ lo ya guardado se pone al día con `scripts/reclasificar.py`:
 python -m inference.export_checkpoint \
     --checkpoint ../IdeoGraphCO/logs/checkpoints/<experimento>/<modelo>/best.ckpt \
     --metrics ../IdeoGraphCO/logs/benchmark/<experimento>/<modelo>/metrics.json \
-    --model-version <modelo-final> --out models/<modelo-final>
+    --model-version <modelo-final> --strips-boilerplate --out models/<modelo-final>
 
 # 2. Servirlo (reiniciar el servicio con el artefacto nuevo)
 IDEOGRAPH_ARTIFACT=models/<modelo-final> uvicorn inference.api:app --port 8080
@@ -213,8 +224,8 @@ representativo. Al final informa cuántos cambiaron de clase y entre cuáles.
   ingesta.
 - Sale con código 1 si se detuvo o quedaron fallos, y 0 si terminó.
 
-Con el mock (`CLASSIFIER_MODE=mock`, versión `mock-0.1.0`) se puede probar
-sin el servicio: reclasifica todo lo que no esté en `mock-0.1.0`.
+Con el mock (`CLASSIFIER_MODE=mock`, versión `mock-0.2.0`) se puede probar
+sin el servicio: reclasifica todo lo que no esté en `mock-0.2.0`.
 
 Después de reclasificar hay que correr `scripts/explicar.py`: la API no sirve
 una explicación escrita para otra clasificación (ver la sección siguiente).
