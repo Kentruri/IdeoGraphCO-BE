@@ -1,8 +1,9 @@
 """CLI de reclasificación — para cuando cambia el modelo servido.
 
 Pregunta al clasificador (CLASSIFIER_MODE) qué versión sirve y vuelve a
-clasificar los artículos guardados con otra versión. Se puede cortar y
-volver a correr: retoma donde quedó.
+clasificar los artículos guardados con otra versión y, al final, las versiones
+trianguladas de las stories. Se puede cortar y volver a correr: retoma donde
+quedó.
 
 Ejemplos:
     python scripts/reclasificar.py --dry-run            # solo cuenta
@@ -75,6 +76,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\nModelo servido: {stats.target_version} (CLASSIFIER_MODE={settings.classifier_mode})")
     detail = f" ({stats.versions_summary()})" if stats.outdated else ""
     print(f"Clasificados con otra versión: {stats.outdated}{detail}")
+    if stats.outdated_syntheses:
+        print(f"Versiones trianguladas con otra versión: {stats.outdated_syntheses}")
     if stats.pending:
         print(f"Sin clasificar (pending, los reintenta la ingesta): {stats.pending}")
 
@@ -91,6 +94,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {old or 'sin clase'} → {new}: {count}")
     if stats.no_frame:
         print(f"Sin encuadre según el modelo: {stats.no_frame} de {stats.reclassified}")
+    if stats.syntheses:
+        print(f"Versiones trianguladas reclasificadas: {stats.syntheses}")
     if stats.aborted:
         print(f"Detenido: {stats.aborted}")
     elif stats.failures:

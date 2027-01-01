@@ -15,6 +15,8 @@ Garantías:
   empezar (cambiaron el artefacto a mitad de corrida), se detiene sin
   guardar ese resultado: mezclar dos modelos en una pasada no es reclasificar.
 - Los artículos `pending` no se tocan: los reintenta la ingesta.
+- Las versiones trianguladas van al final, con las mismas reglas: la página las
+  compara con la noticia original, así que no pueden quedar con otro modelo.
 """
 
 import logging
@@ -24,9 +26,9 @@ from dataclasses import dataclass, field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from src.classifier.client import ClassifierClient
+from src.classifier.client import ClassifierClient, classify_synthesis
 from src.core.schema import ARTICLE_CLASSIFICATION_DONE, ARTICLE_CLASSIFICATION_PENDING
-from src.db.models import Article, utcnow
+from src.db.models import Article, Story, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +50,9 @@ class ReclassifyStats:
     label_changed: int = 0
     # Reclasificados en los que el modelo predijo sin_encuadre
     no_frame: int = 0
+    # Versiones trianguladas de las stories: las que tenía otra versión y las hechas
+    outdated_syntheses: int = 0
+    syntheses: int = 0
     failures: int = 0
     batches: int = 0
     remaining: int = 0
@@ -70,6 +75,7 @@ class ReclassifyStats:
         return (
             f"procesados={self.processed} reclasificados={self.reclassified} "
             f"cambiaron_de_clase={self.label_changed} sin_encuadre={self.no_frame} "
+            f"versiones_trianguladas={self.syntheses} "
             f"fallos={self.failures} "
             f"lotes={self.batches} restantes={self.remaining}"
         )
@@ -93,6 +99,43 @@ def count_outdated(session: Session, target_version: str) -> dict[str | None, in
     return {version: count for version, count in rows}
 
 
+def outdated_syntheses(session: Session, target_version: str) -> list[Story]:
+    """Stories cuya versión triangulada clasificó otra versión del modelo.
+
+    La página la compara con la noticia original («mismo modelo»), así que las
+    dos clasificaciones tienen que venir de la misma versión.
+    """
+    stories = session.scalars(
+        select(Story).where(Story.synthesized_at.is_not(None)).order_by(Story.id)
+    )
+    return [
+        story
+        for story in stories
+        if story.synthesized_body
+        and story.synthesized_classification
+        and story.synthesized_classification.get("model_version") != target_version
+    ]
+
+
+def _reclassify_syntheses(
+    session: Session, classifier: ClassifierClient, target_version: str, stats: ReclassifyStats
+) -> None:
+    for story in outdated_syntheses(session, target_version):
+        result = classify_synthesis(classifier, story.synthesized_title, story.synthesized_body)
+        if result is None:
+            stats.failures += 1
+            continue
+        if result["model_version"] != target_version:
+            stats.aborted = (
+                f"el servicio cambió de modelo a mitad de corrida "
+                f"({target_version} → {result['model_version']}); vuelve a correr el comando"
+            )
+            break
+        story.synthesized_classification = result
+        stats.syntheses += 1
+    session.commit()
+
+
 def run_reclassify(
     session: Session,
     classifier: ClassifierClient,
@@ -102,7 +145,10 @@ def run_reclassify(
     dry_run: bool = False,
     max_consecutive_failures: int = MAX_CONSECUTIVE_FAILURES,
 ) -> ReclassifyStats:
-    """Reclasifica los artículos de otra versión con el modelo que se sirve hoy."""
+    """Reclasifica con el modelo que se sirve hoy lo que clasificó otra versión.
+
+    Primero los artículos y, al terminar sin `limit`, las versiones trianguladas.
+    """
     if batch_size < 1:
         raise ValueError("batch_size debe ser ≥ 1")
     stats = ReclassifyStats()
@@ -116,6 +162,7 @@ def run_reclassify(
     stats.target_version = target_version
 
     stats.outdated_by_version = count_outdated(session, target_version)
+    stats.outdated_syntheses = len(outdated_syntheses(session, target_version))
     stats.pending = session.scalar(
         select(func.count()).where(
             Article.classification_status == ARTICLE_CLASSIFICATION_PENDING
@@ -191,6 +238,9 @@ def run_reclassify(
         )
         if stats.aborted:
             break
+
+    if limit is None and not stats.aborted:
+        _reclassify_syntheses(session, classifier, target_version, stats)
 
     stats.remaining = sum(count_outdated(session, target_version).values())
     if stats.aborted:

@@ -153,6 +153,21 @@ class HttpClassifierClient:
             return None
 
 
+def classify_synthesis(
+    classifier: ClassifierClient, title: str, paragraphs: list[str]
+) -> dict | None:
+    """Clasifica una versión triangulada, como se guarda en `stories.synthesized_classification`."""
+    result = classifier.classify(title, "\n\n".join(paragraphs))
+    if result is None:
+        return None
+    return {
+        "label": result.label,
+        "probabilities": result.probabilities,
+        "model_version": result.model_version,
+        NO_FRAME_LABEL: result.sin_encuadre,
+    }
+
+
 def _is_no_frame(value: object) -> bool:
     if not isinstance(value, dict):
         return False

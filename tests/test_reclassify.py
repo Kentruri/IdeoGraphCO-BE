@@ -18,7 +18,7 @@ from src.classifier.client import (
     NullClassifierClient,
 )
 from src.core.schema import ARTICLE_CLASSIFICATION_DONE, ARTICLE_CLASSIFICATION_PENDING
-from src.db.models import Article
+from src.db.models import Article, Story
 from src.ingestion.reclassify import count_outdated, run_reclassify
 from tests.conftest import make_story
 
@@ -117,6 +117,50 @@ def test_an_eight_output_model_clears_the_ninth_output(db_session):
     stats = run_reclassify(db_session, EightOutputs())
     assert stats.reclassified == 1 and stats.no_frame == 0
     assert _articles(db_session)[0].classification_sin_encuadre is None
+
+
+def _story_with_synthesis(session, index: int, version: str = "beto-viejo") -> Story:
+    story = make_story(session, index, synthesized=True)
+    story.synthesized_classification = {
+        "label": "populismo",
+        "probabilities": story.articles[0].classification_probabilities,
+        "model_version": version,
+    }
+    session.commit()
+    return story
+
+
+def test_triangulated_versions_get_the_served_model(db_session):
+    """La página las compara con la original: no pueden quedar con otro modelo."""
+    stories = [_story_with_synthesis(db_session, i) for i in range(2)]
+    make_story(db_session, 2, synthesized=True)  # sin clasificar: no es de otra versión
+
+    dry = run_reclassify(db_session, MockClassifierClient(), dry_run=True)
+    assert dry.outdated_syntheses == 2 and dry.syntheses == 0
+
+    partial = run_reclassify(db_session, MockClassifierClient(), limit=1)
+    assert partial.syntheses == 0
+
+    stats = run_reclassify(db_session, MockClassifierClient())
+    assert stats.syntheses == 2 and stats.failures == 0
+    for story in stories:
+        expected = MockClassifierClient().classify(
+            story.synthesized_title, "\n\n".join(story.synthesized_body)
+        )
+        assert story.synthesized_classification == {
+            "label": expected.label,
+            "probabilities": expected.probabilities,
+            "model_version": MOCK_VERSION,
+            "sin_encuadre": expected.sin_encuadre,
+        }
+    assert run_reclassify(db_session, MockClassifierClient()).outdated_syntheses == 0
+
+
+def test_a_failed_synthesis_keeps_its_old_classification(db_session):
+    story = _story_with_synthesis(db_session, 0)
+    stats = run_reclassify(db_session, SpyClassifier(fail_titles=[story.synthesized_title]))
+    assert stats.syntheses == 0 and stats.failures == 1
+    assert story.synthesized_classification["model_version"] == "beto-viejo"
 
 
 def test_second_run_has_nothing_to_do(db_session):
