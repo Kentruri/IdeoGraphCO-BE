@@ -20,6 +20,7 @@ from transformers import AutoModel, AutoTokenizer
 
 from inference.chunking import STRATEGIES, chunk_token_ids
 from inference.model_input import build_model_input
+from inference.result import to_classify_response
 from src.core.schema import IDEOLOGY_CLASSES
 
 ARTIFACT_META = "ideographco.json"
@@ -115,17 +116,4 @@ class IdeologyPredictor:
 
     def classify(self, title: str | None, text: str) -> dict:
         """Respuesta del contrato: label + probabilidades en [0, 1] + versión."""
-        probs = self.predict_proba(title, text)
-        best = max(range(len(probs)), key=lambda i: probs[i])
-        probabilities = {cls: round(p, 4) for cls, p in zip(IDEOLOGY_CLASSES, probs, strict=True)}
-        # El redondeo a 4 decimales puede dejar la suma en 0,9999 o 1,0001;
-        # el residuo va a la clase ganadora para que sumen 1, como pide el
-        # contrato (y como hace el mock).
-        label = IDEOLOGY_CLASSES[best]
-        residual = round(1.0 - sum(probabilities.values()), 4)
-        probabilities[label] = round(probabilities[label] + residual, 4)
-        return {
-            "label": label,
-            "probabilities": probabilities,
-            "model_version": self.model_version,
-        }
+        return to_classify_response(self.predict_proba(title, text), self.model_version)
