@@ -1,11 +1,11 @@
-"""Predictor: carga el artefacto exportado y clasifica un artículo en 8 clases.
+"""Predictor: carga el artefacto exportado y clasifica un artículo en sus clases.
 
 Reproduce el forward de `IdeoClassifier` (repo IdeoGraphCO) sin depender de
 ese código ni de PyTorch Lightning:
 
     titular limpio + cuerpo → ventanas (troceo del artefacto)
         → un vector [CLS] por ventana → promedio de las ventanas
-        → capa lineal de 8 salidas → softmax
+        → capa lineal (8 salidas, o 9 con sin_encuadre) → softmax
 """
 
 from __future__ import annotations
@@ -19,9 +19,8 @@ from safetensors.torch import load_file
 from transformers import AutoModel, AutoTokenizer
 
 from inference.chunking import STRATEGIES, chunk_token_ids
-from inference.model_input import build_model_input
-from inference.result import to_classify_response
-from src.core.schema import IDEOLOGY_CLASSES
+from inference.model_input import input_builder
+from inference.result import check_classes, to_classify_response
 
 ARTIFACT_META = "ideographco.json"
 
@@ -37,20 +36,16 @@ def pick_device(device: str | None = None) -> torch.device:
 
 
 class IdeologyPredictor:
-    """Artefacto exportado → clase predicha + distribución de las 8 clases."""
+    """Artefacto exportado → clase predicha + distribución de sus clases."""
 
     def __init__(self, artifact_dir: str | Path, device: str | None = None) -> None:
         artifact_dir = Path(artifact_dir)
         meta = json.loads((artifact_dir / ARTIFACT_META).read_text(encoding="utf-8"))
 
-        # Regla 3 del traspaso: un desajuste de orden no falla, devuelve la
-        # clase equivocada con plena confianza. Por eso se verifica al cargar
-        # y no se confía en que las dos listas sigan iguales.
-        if meta["classes"] != IDEOLOGY_CLASSES:
-            raise ValueError(
-                "El orden de clases del artefacto no coincide con src/core/schema.py: "
-                f"{meta['classes']} != {IDEOLOGY_CLASSES}"
-            )
+        head = load_file(str(artifact_dir / "head.safetensors"))
+        num_classes, hidden_size = head["weight"].shape
+        check_classes(meta["classes"], num_classes)
+        self._build_input = input_builder(meta)
         chunking = meta["chunking"]
         self.chunk_size = int(chunking["chunk_size"])
         self.chunk_stride = int(chunking["chunk_stride"])
@@ -64,8 +59,6 @@ class IdeologyPredictor:
         encoder_dir = artifact_dir / "encoder"
         self.tokenizer = AutoTokenizer.from_pretrained(encoder_dir)
         self.encoder = AutoModel.from_pretrained(encoder_dir).to(self.device).eval()
-        head = load_file(str(artifact_dir / "head.safetensors"))
-        num_classes, hidden_size = head["weight"].shape
         self.classifier = nn.Linear(hidden_size, num_classes)
         self.classifier.load_state_dict(head)
         self.classifier.to(self.device).eval()
@@ -102,8 +95,8 @@ class IdeologyPredictor:
 
     @torch.no_grad()
     def predict_proba(self, title: str | None, text: str) -> list[float]:
-        """Probabilidades de las 8 clases, en el orden de IDEOLOGY_CLASSES."""
-        input_ids, attention_mask = self._windows(build_model_input(title, text))
+        """Probabilidades de las clases del artefacto, en su orden."""
+        input_ids, attention_mask = self._windows(self._build_input(title, text))
         hidden = self.encoder(input_ids=input_ids, attention_mask=attention_mask).last_hidden_state
         if self._cls_at_end:
             last = attention_mask.sum(dim=1).clamp(min=1) - 1

@@ -1,4 +1,4 @@
-# Contrato BE ↔ FE — v2 (2026-07-29; `/classify` con filtro de dominio y filtros del listado, 2026-11-04; explicación de la clasificación, 2026-11-10; explicación en vivo y fichas de revisión, 2026-11-18)
+# Contrato BE ↔ FE — v2 (2026-07-29; `/classify` con filtro de dominio y filtros del listado, 2026-11-04; explicación de la clasificación, 2026-11-10; explicación en vivo y fichas de revisión, 2026-11-18; novena salida `sin_encuadre`, 2027-01-01)
 
 Contrato de datos entre **IdeoGraphCO-BE** (este repo) e **IdeoGraphCO-FE**.
 Todos los campos van en `snake_case`.
@@ -49,11 +49,34 @@ globalismo, conservadurismo, progresismo`
 ```jsonc
 // ClassificationDTO — presente en cada article clasificado
 {
-  "label": "populismo",                  // argmax
+  "label": "populismo",                  // la más probable de las 8
   "probabilities": { "personalismo": 0.12, /* …8 claves, suman 1.0 */ },
-  "model_version": "mock-0.1.0"          // o la versión real del clasificador
+  "model_version": "mock-0.2.0",         // o la versión real del clasificador
+  "sin_encuadre": {                      // null si clasificó un modelo de ocho salidas
+    "probability": 0.18,                 // frente a las ocho clases, en [0, 1]
+    "predicted": false                   // true si es la más probable de las nueve
+  }
 }
 ```
+
+**`sin_encuadre`** es la novena salida del clasificador final: el texto es
+político, pero no encuadra ideológicamente el hecho. No es una clase
+ideológica, así que va aparte y lo demás no cambia: `label` siempre es una de
+las ocho, y `probabilities` trae las ocho y suma 1. Un cliente que ignore el
+campo funciona igual que antes.
+
+- Con `predicted: true` el modelo no le asigna ninguna ideología al texto:
+  `label` es solo la más probable de las ocho.
+- `probabilities` dice cómo se reparten las ocho entre sí. La probabilidad de
+  una clase entre las nueve es
+  `(1 - sin_encuadre.probability) * probabilities[clase]`; esas ocho más
+  `sin_encuadre.probability` suman 1.
+- El filtro `ideology` del listado usa lo que el modelo predijo: con
+  `predicted: true`, la noticia sale con `ideology=sin_encuadre` y no con la
+  clase de su `label`.
+- Con `predicted: true` no hay clase que explicar: el detalle trae
+  `explanation: null` y `/explain` termina con `no_frame`. En las demás, la
+  segunda clase se explica si llega al 20 % entre las nueve.
 
 ## Endpoints
 
@@ -68,7 +91,7 @@ con Y; `total_items` y `total_pages` cuentan lo que queda después de filtrar.
 | `page` | ≥ 1 (por defecto 1; si pasa de `total_pages`, se responde la última) | — |
 | `page_size` | 1 a 50 (por defecto 9) | — |
 | `source_category` | una de las 7 categorías | categoría del artículo representativo |
-| `ideology` | una o varias de las 8 clases, repitiendo el parámetro (`?ideology=populismo&ideology=progresismo`) o separadas por comas (`?ideology=populismo,progresismo`) | clase predicha (`classification.label`) del representativo; basta con que coincida una |
+| `ideology` | una o varias de las 8 clases o `sin_encuadre`, repitiendo el parámetro (`?ideology=populismo&ideology=progresismo`) o separadas por comas (`?ideology=populismo,sin_encuadre`) | lo que el modelo predijo para el representativo: su clase (`classification.label`) o `sin_encuadre`; basta con que coincida una |
 | `published_from` | fecha `YYYY-MM-DD` o fecha y hora ISO 8601 | `published_at` ≥ ese límite |
 | `published_to` | fecha `YYYY-MM-DD` o fecha y hora ISO 8601 | `published_at` ≤ ese límite |
 | `q` | texto, máx. 200 caracteres | título, subtítulo o medio de cualquier artículo de la story (sin tildes ni mayúsculas) |
@@ -192,6 +215,7 @@ caracteres). Tres casos:
 // 200 → ClassificationDTO + political_filter
 { "label": "institucionalismo", "probabilities": { /* 8 clases */ },
   "model_version": "beto-cribado-s42",
+  "sin_encuadre": null,                // o { "probability": 0.18, "predicted": false }
   "political_filter": "disabled" }   // "disabled" | "passed" | "unavailable" (ver tabla)
 
 // 422 not_political → solo con clave: el filtro dice que no es una noticia política colombiana
@@ -236,10 +260,10 @@ Si no, `200 text/event-stream`. Cada evento es una línea `event:` y una línea
 ```jsonc
 // evento explanation
 { "text": "La nota presenta el resultado electoral (3 o 4 frases)",
-  "classes": ["globalismo", "personalismo"],   // la predicha y, si llega al 20 %, la segunda
+  "classes": ["globalismo", "personalismo"],   // la predicha y, si llega al 20 % de lo que muestra la web, la segunda
   "support": { "globalismo": "medio", "personalismo": "bajo" },  // lectura del LLM, no acierto del clasificador
   "model": "claude-opus-5-5",
-  "prompt_version": "1",
+  "prompt_version": "2",
   "disclaimer": "Explicación redactada por IA a partir de la clase que asignó el modelo y del codebook." }
 ```
 
@@ -247,6 +271,7 @@ Códigos de `error`:
 
 - `busy`: ya hay una explicación en curso.
 - `not_political`: el filtro de politicidad rechazó el texto (solo con `GEMINI_API_KEY`). Trae `category` y `reason`.
+- `no_frame`: el modelo dejó el texto sin encuadre (`sin_encuadre.predicted`); llega después de `classification` y no gasta cuota.
 - `classifier_unavailable`: el clasificador no respondió.
 - `explainer_unavailable`: no hay binario `claude`, no hay sesión o se acabó la cuota.
 - `explanation_failed`: las dos redacciones rompieron una regla, o `claude -p` falló o superó el tiempo. `reason` dice cuál.
@@ -285,8 +310,9 @@ el texto pegado, y solo cuando alguien guarda la ficha.
 ```
 
 422 (formato estándar de FastAPI) si `probabilities` no trae las 8 clases, una
-sale del rango de 0 a 1 o no suman 1 (tolerancia 0,01); si la primera clase
-explicada no es la predicha; si hay una clase desconocida o repetida; si
+sale del rango de 0 a 1 o no suman 1 (tolerancia 0,01); si
+`sin_encuadre.probability` sale de ese rango; si la primera clase explicada no
+es la predicha; si hay una clase desconocida o repetida; si
 `explanation.support` o `review.support` no califican exactamente cada clase
 explicada; si un nivel no es alto, medio o bajo, o si un largo se pasa.
 
@@ -304,7 +330,8 @@ explicada; si un nivel no es alto, medio o bajo, o si un largo se pasa.
    en el item de listado nunca es `null` (una story no se publica sin
    clasificar su representativo).
 4. Campos nullable: `subtitle`, `author`, `image_url`, `explanation`,
-   `synthesized`, `sources[].classification`.
+   `synthesized`, `sources[].classification` y `sin_encuadre` dentro de
+   cualquier clasificación.
 5. `explanation` va bajo la clase predicha, siempre con su `disclaimer`
    visible. Si es `null` no se muestra nada en su lugar. Explica la
    clasificación del detalle (la del representativo), no la de las demás

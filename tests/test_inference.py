@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from inference import api
 from inference.chunking import chunk_token_ids
 from inference.model_input import build_model_input, strip_outlet_suffix
+from inference.result import to_classify_response
 from src.core.schema import IDEOLOGY_CLASSES
 
 
@@ -111,8 +112,19 @@ def test_classify_follows_the_contract(inference_client):
     assert set(data["probabilities"]) == set(IDEOLOGY_CLASSES)
     assert abs(sum(data["probabilities"].values()) - 1.0) < 1e-6
     assert data["model_version"] == "fake-1.0"
+    assert data["sin_encuadre"] is None  # el modelo de mentira tiene ocho salidas
     # El servicio recibe título y cuerpo por separado y los compone él.
     assert fake.calls == [("Cumbre en Bogotá", "El canciller…")]
+
+
+def test_classify_sends_the_ninth_output_apart(inference_client, monkeypatch):
+    client, fake = inference_client
+    probs = [0.02, 0.18, 0.05, 0.01, 0.01, 0.01, 0.01, 0.01, 0.7]
+    monkeypatch.setattr(fake, "classify", lambda title, text: to_classify_response(probs, "v9"))
+    data = client.post("/classify", json={"title": "", "text": "El canciller…"}).json()
+    assert data["label"] == "institucionalismo"
+    assert set(data["probabilities"]) == set(IDEOLOGY_CLASSES)
+    assert data["sin_encuadre"] == {"probability": 0.7, "predicted": True}
 
 
 def test_health_reports_the_model_version(inference_client):

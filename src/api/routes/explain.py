@@ -42,7 +42,7 @@ from src.api.routes.classify import (
 from src.classifier.client import ClassifierClient
 from src.classifier.domain_filter import DomainFilter
 from src.config import Settings, get_settings
-from src.explanation.basis import classes_to_explain
+from src.explanation.basis import classes_to_explain, output_shares, predicts_no_frame
 from src.explanation.generator import ExplainerUnavailable
 from src.explanation.prompts import ExplanationRequest
 from src.explanation.stream import (
@@ -72,6 +72,9 @@ router = APIRouter(prefix="/api/v1", tags=["classify"])
 BUSY_DETAIL = "Ya hay una explicación en curso. Intente de nuevo cuando termine."
 CLASSIFIER_UNAVAILABLE_DETAIL = "El clasificador no está disponible en este momento."
 FAILED_DETAIL = "No se pudo redactar una explicación que cumpla las reglas."
+NO_FRAME_DETAIL = (
+    "El modelo no le asignó ninguna de las ocho clases a este texto: no hay una clase que explicar."
+)
 NO_TITLE = "(sin titular)"
 
 # Una explicación a la vez en todo el proceso. Lock de hilos y no de asyncio
@@ -201,17 +204,23 @@ async def _explain(
             label=result.label,
             probabilities=result.probabilities,
             model_version=result.model_version,
+            sin_encuadre=result.sin_encuadre,
             political_filter=screening.political_filter,
         ),
     )
 
+    if predicts_no_frame(result.sin_encuadre):
+        yield _error("no_frame", NO_FRAME_DETAIL)
+        return
+
+    shares = output_shares(result.probabilities, result.sin_encuadre)
     label, second = classes_to_explain(
-        result.label, result.probabilities, settings.explanation_second_min_probability
+        result.label, shares, settings.explanation_second_min_probability
     )
     request = ExplanationRequest(
         title=body.title.strip() or NO_TITLE,
         text=body.text,
-        probabilities=dict(result.probabilities),
+        probabilities=shares,
         label=label,
         second=second,
     )

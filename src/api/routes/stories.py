@@ -6,12 +6,17 @@ from datetime import UTC, date, datetime, time
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import exists, func, select
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, aliased, selectinload
 
 from src.adapters.story_adapter import to_detail, to_list_item
 from src.api.deps import get_db
-from src.core.schema import IDEOLOGY_CLASSES, SOURCE_CATEGORIES, STORY_STATUS_PUBLISHED
+from src.core.schema import (
+    CLASSES_WITH_NO_FRAME,
+    NO_FRAME_LABEL,
+    SOURCE_CATEGORIES,
+    STORY_STATUS_PUBLISHED,
+)
 from src.core.text import escape_like, normalize_for_search
 from src.db.models import Article, Story
 from src.schemas.dto import PaginatedStoriesDTO, StoryDetailDTO, StoryListItemDTO
@@ -31,8 +36,8 @@ def _representative_join_condition():
 def _parse_ideologies(values: list[str] | None) -> list[str]:
     """`?ideology=a&ideology=b` o `?ideology=a,b` → clases sin repetir.
 
-    Las entradas vacías se ignoran (como `?source_category=`); una clase que
-    no está en IDEOLOGY_CLASSES responde 400.
+    Las entradas vacías se ignoran (como `?source_category=`); un valor que no
+    es una de las ocho clases ni `sin_encuadre` responde 400.
     """
     classes: list[str] = []
     for value in values or []:
@@ -40,11 +45,23 @@ def _parse_ideologies(values: list[str] | None) -> list[str]:
             label = raw.strip()
             if not label:
                 continue
-            if label not in IDEOLOGY_CLASSES:
+            if label not in CLASSES_WITH_NO_FRAME:
                 raise HTTPException(status_code=400, detail=f"ideology inválida: {label}")
             if label not in classes:
                 classes.append(label)
     return classes
+
+
+def _predicted_in(values: list[str]) -> ColumnElement[bool]:
+    """Condición: lo que el modelo predijo para el representativo está en `values`.
+
+    Si ganó la novena salida, la noticia cuenta como `sin_encuadre` y no como la
+    clase de su `label`, que es solo la que le sigue.
+    """
+    no_frame = Article.classification_sin_encuadre["predicted"].as_boolean()
+    classes = [value for value in values if value != NO_FRAME_LABEL]
+    by_class = and_(Article.classification_label.in_(classes), no_frame.is_not(True))
+    return or_(by_class, no_frame.is_(True)) if NO_FRAME_LABEL in values else by_class
 
 
 def _parse_published_bound(name: str, value: str | None, *, end: bool) -> datetime | None:
@@ -108,8 +125,7 @@ def list_stories(
         base = base.where(Article.source_category == source_category)
 
     if ideologies:
-        # Clase predicha del representativo: la misma que muestra el listado.
-        base = base.where(Article.classification_label.in_(ideologies))
+        base = base.where(_predicted_in(ideologies))
 
     # Fecha de la story = la del representativo (columna denormalizada)
     if from_bound is not None:

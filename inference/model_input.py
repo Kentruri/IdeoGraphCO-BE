@@ -8,12 +8,19 @@ distinto de lo que aprendió, sin ningún error visible
 (docs/traspaso-inferencia-BE.md, regla 2).
 
 Ningún test puede cruzar la frontera entre repositorios: si cambia allá,
-se vuelve a copiar aquí, sin editar.
+se vuelve a copiar aquí, sin editar. La copia termina en `build_model_input`.
+
+`build_clean_model_input` le suma la limpieza de plantillas de los medios que
+`prepare_splits.clean_record` aplica al cuerpo desde diciembre de 2026. Cuál de
+las dos usa cada modelo lo dice su artefacto (`input_builder`).
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
+
+from inference.outlet_templates import strip_outlet_boilerplate
 
 # Cola tras un separador al final del titular: candidata a nombre del medio.
 _TITLE_TAIL = re.compile(r"\s+[|–—·]\s+([^|–—·]{1,45})$|\s+-\s+([^-]{1,45})$")
@@ -83,3 +90,18 @@ def build_model_input(title: str | None, text: str) -> str:
         body = rest.lstrip("\n")
 
     return f"{clean_title}\n\n{body}" if body else clean_title
+
+
+# Clave de ideographco.json: el modelo se entrenó con el cuerpo sin la plantilla
+# del medio. Falta en los artefactos anteriores, que se entrenaron sin limpiarla.
+STRIPS_BOILERPLATE = "strips_outlet_boilerplate"
+
+
+def build_clean_model_input(title: str | None, text: str) -> str:
+    """Texto canónico de un cuerpo sin la plantilla de su medio, como en el entrenamiento."""
+    return build_model_input(title, strip_outlet_boilerplate(text or ""))
+
+
+def input_builder(meta: dict) -> Callable[[str | None, str], str]:
+    """La composición con la que se entrenó el modelo de este artefacto."""
+    return build_clean_model_input if meta.get(STRIPS_BOILERPLATE) else build_model_input

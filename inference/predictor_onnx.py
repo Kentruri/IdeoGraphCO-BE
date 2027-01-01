@@ -1,4 +1,4 @@
-"""Predictor sin PyTorch: el mismo checkpoint exportado a ONNX (fp32).
+"""Predictor sin PyTorch: el mismo checkpoint exportado a ONNX (fp32 o pesos de 8 bits).
 
 Sirve el modelo donde PyTorch no cabe, como una función de Vercel. Repite el
 forward de `inference/predictor.py`:
@@ -23,9 +23,8 @@ import math
 from pathlib import Path
 
 from inference.chunking import STRATEGIES, chunk_token_ids
-from inference.model_input import build_model_input
-from inference.result import to_classify_response
-from src.core.schema import IDEOLOGY_CLASSES
+from inference.model_input import input_builder
+from inference.result import check_classes, to_classify_response
 
 ARTIFACT_META = "ideographco.json"
 ONNX_MODEL = "model.onnx"
@@ -33,7 +32,7 @@ TOKENIZER = "tokenizer.json"
 
 
 class OnnxIdeologyPredictor:
-    """Artefacto ONNX → clase predicha + distribución de las 8 clases."""
+    """Artefacto ONNX → clase predicha + distribución de sus clases."""
 
     def __init__(self, artifact_dir: str | Path, threads: int | None = None) -> None:
         # Imports diferidos: ni el CI ni la API de lectura instalan onnxruntime.
@@ -62,13 +61,8 @@ class OnnxIdeologyPredictor:
         return predictor
 
     def _setup(self, meta: dict, tokenizer, session) -> None:
-        # Regla 3 del traspaso: un desajuste de orden no falla, devuelve la
-        # clase equivocada, así que se verifica al cargar.
-        if meta["classes"] != IDEOLOGY_CLASSES:
-            raise ValueError(
-                "El orden de clases del artefacto no coincide con src/core/schema.py: "
-                f"{meta['classes']} != {IDEOLOGY_CLASSES}"
-            )
+        check_classes(meta["classes"])
+        self._build_input = input_builder(meta)
         onnx_meta = meta.get("onnx")
         if not onnx_meta:
             raise ValueError(
@@ -117,8 +111,8 @@ class OnnxIdeologyPredictor:
         return [float(x) for x in outputs[0][0]]
 
     def predict_proba(self, title: str | None, text: str) -> list[float]:
-        """Probabilidades de las 8 clases, en el orden de IDEOLOGY_CLASSES."""
-        logits = [self._window_logits(seq) for seq in self._windows(build_model_input(title, text))]
+        """Probabilidades de las clases del artefacto, en su orden."""
+        logits = [self._window_logits(seq) for seq in self._windows(self._build_input(title, text))]
         doc = [math.fsum(window[k] for window in logits) / len(logits) for k in range(len(logits[0]))]
         top = max(doc)
         exp = [math.exp(z - top) for z in doc]

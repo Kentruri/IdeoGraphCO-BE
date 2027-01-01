@@ -1,8 +1,9 @@
 """Genera y guarda las explicaciones que faltan.
 
 Idempotente, como la reclasificación:
-- Se explica cada artículo clasificado que no tenga una explicación vigente
-  (`basis.is_current`): los nuevos y los que se reclasificaron después.
+- Se explica cada artículo con una clase asignada que no tenga una explicación
+  vigente (`basis.is_current`): los nuevos y los que se reclasificaron después.
+  Los que el modelo dejó sin encuadre no llevan explicación.
 - Cada explicación se confirma apenas llega, así una corrida cortada conserva
   lo hecho y la siguiente retoma solo lo que falta.
 - Un fallo del LLM no toca el artículo: queda sin explicación (la API manda
@@ -23,7 +24,7 @@ from sqlalchemy.orm import Session, defer, selectinload
 from src.config import Settings
 from src.core.schema import ARTICLE_CLASSIFICATION_DONE, STORY_STATUS_PUBLISHED
 from src.db.models import Article, utcnow
-from src.explanation.basis import basis_for, is_classified, is_current
+from src.explanation.basis import basis_for, has_class_to_explain, is_current, output_shares
 from src.explanation.generator import Explainer, ExplainerUnavailable, Explanation
 from src.explanation.prompts import ExplanationRequest
 
@@ -34,7 +35,7 @@ MAX_CONSECUTIVE_FAILURES = 3
 
 @dataclass
 class ExplainStats:
-    # Artículos clasificados sin explicación vigente al empezar.
+    # Artículos con una clase asignada y sin explicación vigente al empezar.
     pending: int = 0
     processed: int = 0
     explained: int = 0
@@ -61,7 +62,7 @@ def _visible(article: Article) -> bool:
 def select_pending(
     session: Session, *, force: bool = False, article_ids: list[str] | None = None
 ) -> list[Article]:
-    """Artículos clasificados por explicar, primero los que se ven en la interfaz."""
+    """Artículos con una clase por explicar, primero los que se ven en la interfaz."""
     query = (
         select(Article)
         .options(selectinload(Article.story), defer(Article.text))
@@ -72,7 +73,7 @@ def select_pending(
     articles = [
         article
         for article in session.scalars(query)
-        if is_classified(article) and (force or not is_current(article))
+        if has_class_to_explain(article) and (force or not is_current(article))
     ]
     articles.sort(
         key=lambda article: (not _visible(article), -article.published_at.timestamp(), article.id)
@@ -120,7 +121,9 @@ def run_explanations(
         request = ExplanationRequest(
             title=article.title,
             text=article.text,
-            probabilities=dict(article.classification_probabilities),
+            probabilities=output_shares(
+                article.classification_probabilities, article.classification_sin_encuadre
+            ),
             label=basis["label"],
             second=basis["second"],
         )

@@ -10,7 +10,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 
-from src.core.schema import IDEOLOGY_CLASSES
+from src.core.schema import IDEOLOGY_CLASSES, NO_FRAME_LABEL
 from src.explanation.codebook import (
     AXIS_DEFINITIONS,
     CALIBRATION_RULES,
@@ -26,7 +26,8 @@ from src.schemas.dto import CLASSIFY_MAX_TEXT_CHARS
 # respuesta. Se guarda con cada explicación y con cada ficha de revisión. Si
 # cambia cualquiera de los tres, hay que subirla: una prueba fija la huella
 # (`prompt_fingerprint`) de cada versión y falla si el texto cambió sin subirla.
-EXPLANATION_PROMPT_VERSION = "1"
+# La 2 agrega la novena salida del clasificador (`sin_encuadre`).
+EXPLANATION_PROMPT_VERSION = "2"
 
 # Lo que alcanza a leer el clasificador (16 ventanas de 512 tokens): la
 # explicación lee el mismo texto, no más.
@@ -40,6 +41,7 @@ _RULE_INDICES = (0, 2, 3, 4, 5)
 
 SUPPORT_LEVELS = ("alto", "medio", "bajo")
 NO_SECOND = "ninguno"
+NO_FRAME_NAME = "sin encuadre"
 
 RESPONSE_SCHEMA = {
     "type": "object",
@@ -59,6 +61,8 @@ class ExplanationRequest:
 
     title: str
     text: str
+    # Como las muestra la web (basis.output_shares): ocho clases y, si el modelo
+    # la tiene, la novena salida.
     probabilities: dict[str, float]
     label: str
     # Segunda clase a cubrir (None si no llega al umbral).
@@ -99,6 +103,10 @@ automático.
   No explica sus decisiones y tú no conoces su razonamiento. Tu párrafo no lo
   reconstruye: es una lectura del texto a la luz de las definiciones de las
   clases, que están más abajo.
+- La lista de probabilidades puede traer una novena salida, «sin encuadre», que
+  no es una clase: el texto no se organiza desde ninguna de las ocho. Aquí no fue
+  la elegida. Tu párrafo no habla de ella, solo de las clases que se te pide
+  explicar, y a esas siempre las nombra.
 - Las clases describen el ENCUADRE del texto (desde qué marco narra el hecho),
   no el tema, no la línea del medio y no la veracidad de los hechos.
 
@@ -183,7 +191,8 @@ def format_probability(probability: float) -> str:
 def explanation_user_prompt(request: ExplanationRequest, feedback: str | None = None) -> str:
     ranked = sorted(request.probabilities.items(), key=lambda item: (-item[1], item[0]))
     distribution = "\n".join(
-        f"- {name}: {format_probability(probability)}" for name, probability in ranked
+        f"- {NO_FRAME_NAME if name == NO_FRAME_LABEL else name}: {format_probability(probability)}"
+        for name, probability in ranked
     )
     text = request.text[:MAX_TEXT_CHARS]
     clipped = (
@@ -221,10 +230,12 @@ def prompt_fingerprint() -> str:
     """SHA-256 de lo que recibe el LLM salvo los datos de cada noticia.
 
     Cubre el system prompt, el esquema de la respuesta y la plantilla del prompt
-    del usuario, armada con una noticia de muestra en sus tres variantes (con
-    segunda clase, sin ella y con la regla que falló en un intento anterior).
+    del usuario, armada con una noticia de muestra en sus variantes (con segunda
+    clase, sin ella, con la novena salida y con la regla que falló en un intento
+    anterior).
     """
     probabilities = {name: 0.125 for name in IDEOLOGY_CLASSES}
+    nine_outputs = {**{name: 0.1 for name in IDEOLOGY_CLASSES}, NO_FRAME_LABEL: 0.2}
     with_second = ExplanationRequest("Titular", "Texto", probabilities, "populismo", "progresismo")
     only_one = ExplanationRequest("Titular", "Texto", probabilities, "populismo", None)
     parts = [
@@ -233,5 +244,8 @@ def prompt_fingerprint() -> str:
         explanation_user_prompt(with_second),
         explanation_user_prompt(only_one),
         explanation_user_prompt(only_one, "una regla"),
+        explanation_user_prompt(
+            ExplanationRequest("Titular", "Texto", nine_outputs, "populismo", None)
+        ),
     ]
     return hashlib.sha256("\n\0\n".join(parts).encode("utf-8")).hexdigest()

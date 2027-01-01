@@ -8,7 +8,8 @@ consume, detrás de una interfaz para poder desarrollar sin el servicio
 Contrato del servicio (inference/api.py):
     POST {CLASSIFIER_API_URL}/classify
     body:     {"title": str, "text": str}
-    respuesta: {"label": str, "probabilities": {clase: float x8}, "model_version": str}
+    respuesta: {"label": str, "probabilities": {clase: float x8}, "model_version": str,
+                "sin_encuadre": {"probability": float, "predicted": bool} | null}
 
     GET {CLASSIFIER_API_URL}/health
     respuesta: {"status": "ok", "model_version": str}
@@ -17,14 +18,21 @@ Contrato del servicio (inference/api.py):
 import hashlib
 import logging
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, TypedDict
 
 import httpx
 
 from src.config import Settings
-from src.core.schema import IDEOLOGY_CLASSES
+from src.core.schema import IDEOLOGY_CLASSES, NO_FRAME_LABEL
 
 logger = logging.getLogger(__name__)
+
+
+class NoFrame(TypedDict):
+    """Novena salida del modelo: qué tan probable es que el texto no tenga encuadre."""
+
+    probability: float  # frente a las otras ocho, en [0, 1]
+    predicted: bool  # True si es la más probable de las nueve
 
 
 @dataclass
@@ -32,6 +40,8 @@ class ClassificationResult:
     label: str
     probabilities: dict[str, float]
     model_version: str
+    # None con un modelo de ocho salidas.
+    sin_encuadre: NoFrame | None = None
 
 
 class ClassifierClient(Protocol):
@@ -48,10 +58,11 @@ class MockClassifierClient:
     """Distribuciones deterministas de prueba (desarrollo sin el servicio real).
 
     Determinista: el mismo texto produce siempre la misma distribución, así
-    las corridas repetidas del pipeline no 'cambian de opinión'.
+    las corridas repetidas del pipeline no 'cambian de opinión'. Trae también la
+    novena salida (`sin_encuadre`), que gana en cerca de un texto de cada cuatro.
     """
 
-    MODEL_VERSION = "mock-0.1.0"
+    MODEL_VERSION = "mock-0.2.0"
 
     def current_model_version(self) -> str | None:
         return self.MODEL_VERSION
@@ -73,10 +84,16 @@ class MockClassifierClient:
         residual = round(1.0 - sum(probabilities.values()), 4)
         dominant_cls = IDEOLOGY_CLASSES[dominant]
         probabilities[dominant_cls] = round(probabilities[dominant_cls] + residual, 4)
+        label = max(probabilities, key=probabilities.get)
+        no_frame = round(digest[9] / 255 * 0.35, 4)
         return ClassificationResult(
-            label=max(probabilities, key=probabilities.get),
+            label=label,
             probabilities=probabilities,
             model_version=self.MODEL_VERSION,
+            sin_encuadre={
+                "probability": no_frame,
+                "predicted": no_frame > (1 - no_frame) * probabilities[label],
+            },
         )
 
 
@@ -107,9 +124,11 @@ class HttpClassifierClient:
             response.raise_for_status()
             data = response.json()
             probabilities = data["probabilities"]
-            missing = set(IDEOLOGY_CLASSES) - set(probabilities)
-            if missing:
-                logger.error("Respuesta del clasificador sin clases %s", missing)
+            mismatch = set(IDEOLOGY_CLASSES) ^ set(probabilities)
+            if mismatch:
+                # Ni una menos ni una más: una novena clave aquí saldría por la
+                # API y el FE solo sabe pintar ocho.
+                logger.error("Respuesta del clasificador con clases que no cuadran: %s", mismatch)
                 return None
             label = data.get("label")
             if label not in IDEOLOGY_CLASSES:
@@ -119,14 +138,46 @@ class HttpClassifierClient:
                 # corrida.
                 logger.error("Respuesta del clasificador con label inválido: %r", label)
                 return None
+            no_frame = data.get(NO_FRAME_LABEL)
+            if no_frame is not None and not _is_no_frame(no_frame):
+                logger.error("Respuesta del clasificador con sin_encuadre inválido: %r", no_frame)
+                return None
             return ClassificationResult(
                 label=label,
                 probabilities=probabilities,
                 model_version=data.get("model_version", "unknown"),
+                sin_encuadre=no_frame,
             )
         except (httpx.HTTPError, KeyError, ValueError) as e:
             logger.warning("Clasificador no disponible: %s", str(e)[:200])
             return None
+
+
+def classify_synthesis(
+    classifier: ClassifierClient, title: str, paragraphs: list[str]
+) -> dict | None:
+    """Clasifica una versión triangulada, como se guarda en `stories.synthesized_classification`."""
+    result = classifier.classify(title, "\n\n".join(paragraphs))
+    if result is None:
+        return None
+    return {
+        "label": result.label,
+        "probabilities": result.probabilities,
+        "model_version": result.model_version,
+        NO_FRAME_LABEL: result.sin_encuadre,
+    }
+
+
+def _is_no_frame(value: object) -> bool:
+    if not isinstance(value, dict):
+        return False
+    probability = value.get("probability")
+    return (
+        isinstance(probability, int | float)
+        and not isinstance(probability, bool)
+        and 0.0 <= probability <= 1.0
+        and isinstance(value.get("predicted"), bool)
+    )
 
 
 class NullClassifierClient:

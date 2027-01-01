@@ -40,6 +40,7 @@ def create_review(
     db: Annotated[Session, Depends(get_db)],
 ) -> ExplanationReviewCreatedDTO:
     explanation = body.explanation
+    no_frame = body.classification.sin_encuadre
     review = ExplanationReview(
         id=uuid.uuid4().hex,
         title=body.title.strip(),
@@ -47,6 +48,7 @@ def create_review(
         classification_label=body.classification.label,
         classification_probabilities=body.classification.probabilities,
         classification_model_version=body.classification.model_version,
+        classification_sin_encuadre=no_frame.model_dump() if no_frame else None,
         explanation_text=explanation.text,
         explanation_classes=explanation.classes,
         explanation_support=explanation.support,

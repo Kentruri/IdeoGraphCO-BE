@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import null, select
 from sqlalchemy.orm import Session, selectinload
 
-from src.classifier.client import ClassifierClient
+from src.classifier.client import ClassifierClient, classify_synthesis
 from src.config import Settings
 from src.core.ids import new_story_id, slugify
 from src.core.schema import ARTICLE_CLASSIFICATION_DONE, STORY_STATUS_PUBLISHED
@@ -204,15 +204,8 @@ def synthesize_story(
     story.synthesized_body = result.paragraphs
     story.synthesized_model = result.model
     story.synthesized_at = utcnow()
-    classification = classifier.classify(result.title, "\n\n".join(result.paragraphs))
-    story.synthesized_classification = (
-        {
-            "label": classification.label,
-            "probabilities": classification.probabilities,
-            "model_version": classification.model_version,
-        }
-        if classification is not None
-        else None
+    story.synthesized_classification = classify_synthesis(
+        classifier, result.title, result.paragraphs
     )
     stats.synthesized += 1
     return True

@@ -23,10 +23,12 @@ from src.api.app import app
 from src.api.routes import explain as explain_route
 from src.api.routes.classify import get_classifier_client, get_domain_filter
 from src.api.routes.explain import get_stream_explainer
-from src.classifier.client import NullClassifierClient
+from src.classifier.client import MockClassifierClient, NullClassifierClient
 from src.classifier.domain_filter import DomainVerdict
 from src.config import get_settings
+from src.core.schema import IDEOLOGY_CLASSES
 from src.db.models import ExplanationReview
+from src.explanation.basis import output_shares
 from src.explanation.generator import ExplainerUnavailable, Explanation, clean_explanation
 from src.explanation.pipeline import run_explanations
 from src.explanation.prompts import (
@@ -63,11 +65,13 @@ REAL_COPIED_SENTENCE = FIXTURES / "claude_stream_haiku_copied_sentence.jsonl"
 # en src/explanation/prompts.py y agrega aquí la huella nueva.
 PROMPT_FINGERPRINTS = {
     "1": "f57900a518fdea67444135ab112390d916d6b04a9c726d91d0e018ebe6ffa028",
+    "2": "c519933c6a5b532abdedac2586b4343c599906d1f0f403c3fb67e4e03dad3af3",
 }
 
+# El mock le asigna una clase a este texto, con titular y sin él (no sin_encuadre).
 TEXTO_MESA = (
     "El Congreso aprobó en último debate la reforma pensional tras meses de discusión "
-    "entre el Gobierno y los partidos de oposición."
+    "entre el Gobierno y los partidos de oposición. El trámite sigue en la conciliación."
 )
 
 
@@ -561,7 +565,8 @@ def test_explain_streams_classification_then_the_explanation(client, desk_on, ex
     ]
     classification = events[0][1]
     assert classification["label"] == label
-    assert classification["model_version"] == "mock-0.1.0"
+    assert classification["model_version"] == "mock-0.2.0"
+    assert set(classification["sin_encuadre"]) == {"probability", "predicted"}
     assert classification["political_filter"] == "disabled"
     assert [data for name, data in events if name == "status"] == [
         {"phase": "thinking"},
@@ -579,13 +584,41 @@ def test_explain_streams_classification_then_the_explanation(client, desk_on, ex
     (request,) = fake.requests
     assert request.label == label and request.title == "Reforma aprobada"
     assert request.text == TEXTO_MESA
-    assert request.probabilities == classification["probabilities"]
+    # El LLM recibe el reparto que muestra la web: entre las nueve salidas.
+    no_frame = classification["sin_encuadre"]["probability"]
+    assert request.probabilities == output_shares(
+        classification["probabilities"], classification["sin_encuadre"]
+    )
+    assert request.probabilities["sin_encuadre"] == no_frame
+    assert sum(request.probabilities.values()) == pytest.approx(1, abs=1e-3)
 
 
 def test_explain_without_title_says_so_to_the_llm(client, desk_on, explainer_with):
     fake = explainer_with(FakeStreamExplainer([Failed("x")]))
     _explain(client, title="")
     assert fake.requests[0].title == "(sin titular)"
+
+
+class _NoFrameClassifier(MockClassifierClient):
+    def classify(self, title, text):
+        result = super().classify(title, text)
+        result.sin_encuadre = {"probability": 0.9, "predicted": True}
+        return result
+
+
+def test_explain_has_nothing_to_explain_without_a_class(client, desk_on, explainer_with):
+    fake = explainer_with(FakeStreamExplainer([Failed("no debería llamarse")]))
+    app.dependency_overrides[get_classifier_client] = _NoFrameClassifier
+    try:
+        _, events = _explain(client)
+    finally:
+        app.dependency_overrides.pop(get_classifier_client, None)
+
+    assert [name for name, _ in events] == ["classification", "error"]
+    assert events[0][1]["sin_encuadre"]["predicted"] is True
+    assert events[1][1]["code"] == "no_frame"
+    assert not any(name in events[1][1]["detail"] for name in IDEOLOGY_CLASSES)
+    assert fake.requests == []
 
 
 def test_explain_passes_retries_and_failures_through(client, desk_on, explainer_with):
@@ -857,6 +890,15 @@ def test_a_review_is_stored_with_both_readings(client, db_session, desk_on):
     assert review.revised_text is None
     assert review.fits_text == "en_parte" and review.neutral is True
     assert review.notes == "El personalismo es leve."
+    assert review.classification_sin_encuadre is None  # una mesa anterior al campo
+
+
+def test_a_review_keeps_the_ninth_output(client, db_session, desk_on):
+    no_frame = {"probability": 0.31, "predicted": False}
+    body = _review(**{"classification.sin_encuadre": no_frame})
+    data = client.post("/api/v1/explanation-reviews", json=body).json()
+    review = db_session.get(ExplanationReview, data["id"])
+    assert review.classification_sin_encuadre == no_frame
 
 
 @pytest.mark.parametrize(
@@ -874,6 +916,7 @@ def test_a_review_is_stored_with_both_readings(client, db_session, desk_on):
         ({"review.revised_text": "x" * 2001}, "2000"),
         ({"classification.probabilities": {"globalismo": 1.0}}, "8 clases"),
         ({"classification.probabilities.globalismo": 0.9}, "sumar 1"),
+        ({"classification.sin_encuadre": {"probability": 1.4, "predicted": True}}, "less than"),
         ({"text": "muy corto"}, "40"),
     ],
 )

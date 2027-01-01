@@ -6,10 +6,13 @@ sigue siendo liviana y la ingesta lo consume con `CLASSIFIER_MODE=http`.
 Contrato (el de `src/classifier/client.py::HttpClassifierClient`):
 
     POST /classify  {"title": str, "text": str}
-        → {"label": str, "probabilities": {clase: float ×8}, "model_version": str}
+        → {"label": str, "probabilities": {clase: float ×8}, "model_version": str,
+           "sin_encuadre": {"probability": float, "predicted": bool} | null}
     GET  /health    → {"status": "ok", "model_version": str}
 
-Las probabilidades van en [0, 1] y suman 1.
+Las probabilidades van en [0, 1] y suman 1. `sin_encuadre` es la novena salida
+del clasificador final, aparte de las ocho clases; null con un modelo que no la
+tiene.
 
 Uso local:
     IDEOGRAPH_ARTIFACT=models/beto-cribado-s42 uvicorn inference.api:app --port 8080
@@ -40,10 +43,16 @@ class ClassifyRequest(BaseModel):
     text: str = Field(min_length=1, description="Cuerpo del artículo (texto plano)")
 
 
+class NoFrame(BaseModel):
+    probability: float
+    predicted: bool
+
+
 class ClassifyResponse(BaseModel):
     label: str
     probabilities: dict[str, float]
     model_version: str
+    sin_encuadre: NoFrame | None = None
 
 
 @asynccontextmanager

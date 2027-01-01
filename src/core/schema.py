@@ -15,6 +15,14 @@ IDEOLOGY_CLASSES: list[str] = [
     "progresismo",
 ]
 
+# Novena salida del clasificador final: el texto es político, pero no encuadra
+# ideológicamente el hecho. No es una clase ideológica: no entra en
+# IDEOLOGY_CLASSES, en el mapa de calor ni en los filtros, y viaja en su propio
+# campo (`sin_encuadre`, ver CONTRACT.md). Mismo nombre y misma posición, la
+# última, que en `src.core.schema` de IdeoGraphCO.
+NO_FRAME_LABEL = "sin_encuadre"
+CLASSES_WITH_NO_FRAME: list[str] = [*IDEOLOGY_CLASSES, NO_FRAME_LABEL]
+
 SOURCE_CATEGORIES: list[str] = [
     "nacional",
     "independiente",

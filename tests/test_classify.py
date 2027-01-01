@@ -3,7 +3,11 @@ import pytest
 from src.api.app import app
 from src.api.routes.classify import get_classifier_client, get_domain_filter
 from src.classifier import domain_filter as domain_filter_module
-from src.classifier.client import MockClassifierClient, NullClassifierClient
+from src.classifier.client import (
+    ClassificationResult,
+    MockClassifierClient,
+    NullClassifierClient,
+)
 from src.classifier.domain_filter import DisabledDomainFilter, GeminiDomainFilter
 from src.core.schema import IDEOLOGY_CLASSES
 from src.ingestion import political_filter
@@ -65,7 +69,30 @@ def test_classify_returns_a_classification(client):
     assert data["label"] in IDEOLOGY_CLASSES
     assert set(data["probabilities"]) == set(IDEOLOGY_CLASSES)
     assert abs(sum(data["probabilities"].values()) - 1.0) < 0.001
-    assert data["model_version"] == "mock-0.1.0"  # conftest fija CLASSIFIER_MODE=mock
+    assert data["model_version"] == "mock-0.2.0"  # conftest fija CLASSIFIER_MODE=mock
+
+
+@pytest.mark.parametrize("no_frame", [{"probability": 0.7312, "predicted": True}, None])
+def test_the_ninth_output_travels_apart_from_the_eight_classes(client, no_frame):
+    """Con un modelo de ocho salidas el campo va en null. Las ocho no cambian de forma."""
+    probabilities = {cls: 0.125 for cls in IDEOLOGY_CLASSES}
+
+    class Classifier(NullClassifierClient):
+        def classify(self, title, text):
+            return ClassificationResult("populismo", probabilities, "modelo", no_frame)
+
+    app.dependency_overrides[get_classifier_client] = Classifier
+    try:
+        response = client.post("/api/v1/classify", json={"text": TEXTO})
+    finally:
+        app.dependency_overrides.pop(get_classifier_client, None)
+    assert response.json() == {
+        "label": "populismo",
+        "probabilities": probabilities,
+        "model_version": "modelo",
+        "sin_encuadre": no_frame,
+        "political_filter": "disabled",
+    }
 
 
 def test_title_is_optional(client):
